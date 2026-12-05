@@ -335,7 +335,7 @@ class RunnerTests(FakeProject, unittest.TestCase):
         step.write_text('earlier step\n')
         ok, out = self.cli('report', str(work), '--format', 'comment', '--summary-file', str(step))
         self.assertTrue(ok, out)
-        self.assertTrue(out.startswith('**Your change to skills helped: case demo-001 passed 10/10, up from 0/10.**'), out)
+        self.assertTrue(out.startswith('**Your skills helped: case demo-001 passed 10/10, up from 0/10.**'), out)
         self.assertIn('\n**Next:** Keep the change.\n\n- **improved**: 1\n', out)
         self.assertIn('<details>', out)
         self.assertNotIn('Needs attention', out)

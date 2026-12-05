@@ -9,8 +9,9 @@ import shlex
 from seatrial import report, stats
 
 GRADED = ('regressed', 'improved', 'inconclusive', 'non-inferior')
-# Above this detectable change (as a fraction), a non-inferior run is too small to call a change safe.
-SMALL_RUN = 0.5
+SMALL_RUN = stats.SMALL_RUN
+# At most this many assertion drops are named in the first line; the rest are counted.
+MAX_DROPS = 3
 
 
 # Flags a rerun keeps from the command that made the run, so it measures the same thing again.
@@ -92,14 +93,16 @@ def rerun(summary, cases=None, n=SAME):
 
 
 def _baseline_command(summary):
-    """The dry run that compares a change with a one-arm run: that arm as the base, or `check` when the
-    run measured the working tree (or several setups) and the base branch is the natural baseline."""
+    """The dry run that gives a one-arm run a before-and-after verdict on the same cases and hosts: that
+    arm as the base; for the working tree, the working tree against no setup (a run of the working tree
+    is not what `check` compares); or `check` when the run measured several setups."""
     arms_ = summary.get('arms') or []
     value = _arm_value(summary, arms_[0]) if len(arms_) == 1 else None
-    if not value or value == 'WORKTREE':
+    if not value:
         return 'seatrial check --dry-run'
     hosts = sorted({h for e in summary['cases'].values() for h in e['hosts']})
-    parts = ['seatrial', 'compare', '--base', value] + [t for c in summary['cases'] for t in ('--case', c)]
+    base = ['--base', 'NONE', '--head', 'WORKTREE'] if value == 'WORKTREE' else ['--base', value]
+    parts = ['seatrial', 'compare', *base] + [t for c in summary['cases'] for t in ('--case', c)]
     if summary['cases'] and all(e.get('holdout') for e in summary['cases'].values()):
         parts.append('--holdout')
     parts += [t for h in hosts for t in ('--host', h)]
@@ -123,6 +126,9 @@ def subject(summary):
         return 'Your change'
     if _bare_base(summary):  # The baseline `init` writes: the whole setup against none of it.
         return 'Your agent setup'
+    if _none_base(summary):  # --base NONE: the head's skills against no skills, not a change to them.
+        head = (summary.get('setups') or {}).get(report.arms_pair(summary)[1]) or {}
+        return 'Your skills' if not head.get('files') and not head.get('mcp') else 'Your agent setup'
     parts = [name for name, changed in (('skills', not report.same_skills(summary)),
                                         ('instruction files', report.files_change(summary)),
                                         ('MCP servers', report.mcp_change(summary))) if changed]
@@ -136,6 +142,20 @@ def subject(summary):
     if models:
         parts.append('the model')
     return f'Your change to {_join(parts)}' if parts else 'Your change'
+
+
+def _none_base(summary):
+    """True when the base arm is the NONE revision: no skills and the plain request."""
+    from seatrial import arms
+    pair = report.arms_pair(summary)
+    setups = summary.get('setups') or {}
+    revisions = summary.get('revisions') or {}
+    if not pair:
+        return False
+    base = setups.get(pair[0]) or {}
+    found = revisions.get(pair[0])
+    name = found.get('name') if isinstance(found, dict) else found
+    return arms.NONE in (base.get('revision'), name)
 
 
 def _bare_base(summary):
@@ -177,6 +197,15 @@ def _assertion_counts(summary, result, assertion, side):
     if not s or assertion not in (s.get('assertion_passes') or {}):
         return '?'
     return f"{s['assertion_passes'][assertion]}/{s['valid']}"
+
+
+def _hosts(summary):
+    return {h for _, h, _, _ in _results(summary)}
+
+
+def _unit(summary):
+    """What one case-host result is called: a case, or a result when several hosts ran each case."""
+    return 'result' if len(_hosts(summary)) > 1 else 'case'
 
 
 def _where(case_id, host, summary):
@@ -234,6 +263,69 @@ def _plan(summary):
     # An A/A run whose every comparison had a reason, such as too few valid trials, measured no noise.
     if report.label(summary) == 'a/a' and any(_verdict(r[3]) for r in results):
         return _same(summary, results, prefix)
+    found, command = _compare(summary, results, prefix, alpha)
+    unused = _unused(summary, results)
+    if unused:  # Before the certainty: a run that never loaded the setup mostly measures the agent without it.
+        found[1] = unused + ' ' + found[1]
+    return found, command
+
+
+def _unused(summary, results):
+    """A sentence naming the compared cases whose head arm loaded its skills in under half its trials."""
+    pair = report.arms_pair(summary)
+    found = [(c, h, r['arms'][pair[1]]) for c, h, _, r in results
+             if 'setup_unused' in ((r.get('interpretation') or {}).get('qualifiers') or [])]
+    if not found:
+        return ''
+    loaded = sum(s['skills_loaded']['loaded'] for *_, s in found)
+    valid = sum(s['skills_loaded']['trials'] for *_, s in found)
+    where = _join(_names(found, summary))
+    return (f'The skills loaded in only {loaded} of {valid} head trials ({where}), so this mostly measures the '
+            'agent without them; invoke the skill explicitly or check its description.')
+
+
+def _drops(summary, graded, skip=()):
+    """Assertions that fell by two trials' worth or more in a compared case and host without a regression.
+    The non-inferiority margin lets such drops through, so the headline names them rather than hide them.
+
+    [(case, host, assertion, 'base passes/valid', 'head passes/valid')], largest drop first."""
+    pair = report.arms_pair(summary)
+    found = []
+    for case_id, host, entry, result in graded:
+        if _verdict(result) == 'regressed':
+            continue
+        base, head = result['arms'][pair[0]], result['arms'][pair[1]]
+        nb, nh = base['valid'], head['valid']
+        if not nb or not nh:
+            continue
+        for a in entry.get('assertions') or base['assertion_passes']:
+            bp, hp = base['assertion_passes'].get(a), head['assertion_passes'].get(a)
+            drop = None if bp is None or hp is None else bp / nb - hp / nh
+            if drop is not None and drop >= 2 / min(nb, nh) - 1e-9 and (case_id, host, a) not in skip:
+                found.append((drop, case_id, host, a, f'{bp}/{nb}', f'{hp}/{nh}'))
+    found.sort(key=lambda x: -x[0])
+    return [x[1:] for x in found]
+
+
+def _drop_text(summary, drops):
+    """' Still, `a` fell from 3/5 to 1/5 in case x on codex.' for the first drops, and a count of the rest."""
+    if not drops:
+        return ''
+    named = [f'`{a}` fell from {base} to {head} in {_where(c, h, summary)}' for c, h, a, base, head in drops[:MAX_DROPS]]
+    more = len(drops) - MAX_DROPS
+    rest = f', and {_plural(more, "other assertion")} fell as far' if more > 0 else ''
+    return (f' Still, {_join(named)}{rest}: within the two-trial margin, so not a verdict, but not ruled out '
+            'either.')
+
+
+def _beyond(summary):
+    """The note for a step that asks for more trials than [limits] max_n allows, else ''."""
+    return (f' That needs more than the {_limit()} trials per side `[limits] max_n` allows; raise it in '
+            'seatrial.toml first.')
+
+
+def _compare(summary, results, prefix, alpha):
+    """The headline of an A/B run: the worst verdict class leads."""
     graded = [r for r in results if _verdict(r[3]) in GRADED]
     if not graded:
         reasons = sorted({(r[3].get('decision') or {}).get('reason') or 'no decision' for r in results})
@@ -246,7 +338,8 @@ def _plan(summary):
     by = {v: [r for r in graded if _verdict(r[3]) == v] for v in GRADED}
     total = len(graded)
     skipped = len(results) - total
-    tail = f' {_plural(skipped, "case")} could not be compared.' if skipped else ''
+    unit = _unit(summary)  # Several hosts: each case and host is one result, so do not call them cases.
+    tail = f' {_plural(skipped, unit)} could not be compared.' if skipped else ''
     if by['regressed']:
         case_id, host, entry, result = by['regressed'][0]
         meaning = result.get('interpretation') or {}
@@ -259,7 +352,7 @@ def _plan(summary):
                     f"{_assertion_counts(summary, result, worse, 'base')}")
         else:
             what = f"{where} passed {_counts(result, 'head')}, down from {_counts(result, 'base')}"
-        count = f" ({len(by['regressed'])} of {total} cases got worse)" if total > 1 else ''
+        count = f" ({len(by['regressed'])} of {_plural(total, unit)} got worse)" if total > 1 else ''
         return [prefix + f'{who} made things worse: {what}{count}.' + tail,
                 _sure(meaning, alpha) + _noise(result),
                 f'Do not merge it as is: read the failing trials of {case_id}, fix the change, and compare again.'], \
@@ -267,7 +360,8 @@ def _plan(summary):
     if by['improved']:
         case_id, host, entry, result = by['improved'][0]
         meaning = result.get('interpretation') or {}
-        count = f" ({len(by['improved'])} of {total} cases improved, none significantly worse)" if total > 1 else ''
+        count = (f" ({len(by['improved'])} of {_plural(total, unit)} improved, none significantly worse)"
+                 if total > 1 else '')
         open_cases = _names(by['inconclusive'], summary)
         noise = _noise(result)
         step = ('Keep the change only if a rerun with more trials confirms it.' if noise else 'Keep the change.') \
@@ -281,20 +375,24 @@ def _plan(summary):
         else:
             command = None
         return [prefix + f"{who} helped: {_where(case_id, host, summary)} passed {_counts(result, 'head')}, "
-                f"up from {_counts(result, 'base')}{count}." + tail,
+                f"up from {_counts(result, 'base')}{count}." + tail + _drop_text(summary, _drops(summary, graded)),
                 _sure(meaning, alpha) + noise, step], command
     if by['inconclusive']:
         case_id, host, entry, result = by['inconclusive'][0]
         meaning = result.get('interpretation') or {}
         dropped = meaning.get('deciding_assertion') or entry['primary']
-        count = f" ({len(by['inconclusive'])} of {total} cases)" if total > 1 else ''
+        count = f" ({len(by['inconclusive'])} of {_plural(total, unit)})" if total > 1 else ''
         if meaning.get('evidence') == 'zero_tolerance':  # Failed on both sides: no drop, and more trials do not help.
+            # Both counts, so the reader sees which side did better before reading blame into it.
+            sides = (f"{_assertion_counts(summary, result, dropped, 'head')} passed with it, "
+                     f"{_assertion_counts(summary, result, dropped, 'base')} without")
             return [prefix + f'Cannot call {lower} safe: `{dropped}` failed in {_where(case_id, host, summary)} '
-                    f'with and without it{count}.' + tail,
+                    f"with and without it ({sides}{'; ' + count[2:-1] if count else ''})." + tail + _drop_text(summary, _drops(summary, graded)),
                     'Settled for now: that assertion is a zero-tolerance rule, and it already failed before the change.',
                     meaning.get('recommendation') or f'Fix `{dropped}` first, then compare again.'], rerun(summary)
         return [prefix + f'Too early to tell whether {lower} hurt: `{dropped}` dropped in '
-                f'{_where(case_id, host, summary)}{count}, but the run cannot tell that from chance yet.' + tail,
+                f'{_where(case_id, host, summary)}{count}, but the run cannot tell that from chance yet.' + tail
+                + _drop_text(summary, _drops(summary, graded, skip={(case_id, host, dropped)})),
                 'Not settled: the drop is larger than two trials but not statistically significant.',
                 meaning.get('recommendation') or 'Run more trials per side, then compare again.'], \
             rerun(summary, cases=[r[0] for r in by['inconclusive']],
@@ -304,7 +402,7 @@ def _plan(summary):
     trials = [_counts(r[3], side).split('/')[1] for r in graded for side in ('base', 'head')
               if '/' in _counts(r[3], side)]
     held = (f"{_counts(graded[0][3], 'head')} after, {_counts(graded[0][3], 'base')} before" if total == 1 else
-            f"{head} passes after, {base} before, across {_plural(total, 'case')}") if trials else ''
+            f"{head} passes after, {base} before, across {_plural(total, unit)}") if trials else ''
     detectable = [m['detectable_change'] for *_, r in graded
                   if (m := r.get('interpretation') or {}).get('detectable_change')]
     # A compared case with no detectable change is too small to detect any drop at all.
@@ -320,15 +418,21 @@ def _plan(summary):
         sure = 'No assertion dropped by more than two trials, and nothing got significantly worse.'
     better = [r for r in graded if ((r[3].get('interpretation') or {}).get('primary') or {}).get('difference', 0) > 0
               and (r[3].get('interpretation') or {}).get('recommendation')]
+    drops = _drops(summary, graded)
+    # A drop within the margin is not a verdict, but "nothing got worse" would hide it.
+    worse = 'Nothing got significantly worse' if drops else 'Nothing got worse'
+    small = blind or (detectable and max(detectable) > SMALL_RUN)
     # A small run guards only against large drops; say so rather than call the change safe.
     if blind:
-        step = 'Nothing got worse, but this run is too small to show a drop; run more trials per side before you rely on it.'
-    elif detectable and max(detectable) > SMALL_RUN:
-        step = ('Nothing got worse, but this run only catches large drops; run more trials per side if a small '
-                'drop matters.')
+        step = f'{worse}, but this run is too small to show a drop; run more trials per side before you rely on it.'
+    elif small:
+        step = f'{worse}, but this run only catches large drops; run more trials per side if a small drop matters.'
     else:
-        step = 'Safe to keep: nothing got worse.'
-    command = rerun(summary, n=_more(summary, [])) if blind or (detectable and max(detectable) > SMALL_RUN) else None
+        step = f'Safe to keep: {worse[0].lower()}{worse[1:]}.'
+    more = _more(summary, []) if small else 0
+    command = rerun(summary, n=more) if small else None
+    if small and not more:
+        step += _beyond(summary)
     if better:
         advice = better[0][3]['interpretation']['recommendation']
         if advice.startswith('Run '):
@@ -336,7 +440,8 @@ def _plan(summary):
             command = command or rerun(summary, cases=[better[0][0]], n=_more(summary, [better[0][3]]))
         else:  # Such as "A +5-point change needs more than 1000 trials ...".
             step += f' It may help on {better[0][0]}, but showing it is costly: {advice}'
-    return [prefix + f'No sign that {lower} hurt' + (f' ({held}).' if held else '.') + tail, sure, step], command
+    return [prefix + f'No sign that {lower} hurt' + (f' ({held}).' if held else '.') + tail
+            + _drop_text(summary, drops), sure, step], command
 
 
 def _single(summary, results, prefix):
@@ -344,7 +449,9 @@ def _single(summary, results, prefix):
     passes = valid = hidden = 0
     rows, others = [], {}
     setups = {arm for *_, result in results for arm in result['arms']}
+    cases, hosts = list(dict.fromkeys(r[0] for r in results)), _hosts(summary)
     for case_id, host, entry, result in results:
+        on = f' on {host}' if len(hosts) > 1 else ''
         for arm, s in result['arms'].items():
             p, v = s['assertion_passes'][entry['primary']], s['valid']
             passes, valid = passes + p, valid + v
@@ -355,19 +462,19 @@ def _single(summary, results, prefix):
             failed = (s['hidden_failures'] if isinstance(s.get('hidden_failures'), dict) else
                       {a: 1 for a, count in s['assertion_passes'].items() if a != entry['primary'] and count < v})
             for assertion in failed:
-                key = f'{assertion}` in `{case_id}' if len(results) > 1 else assertion
+                key = f'`{assertion}`' + (f' in `{case_id}`' if len(cases) > 1 else '') + on
                 others[key] = others.get(key) or (entry.get('assertions') or {}).get(assertion) == 'zero'
             where = f'{case_id} {report.arm_label(summary, arm)}' if len(setups) > 1 else case_id
-            rows.append((p / v if v else 0, f'{where} ({p}/{v})'))
+            rows.append((p / v if v else 0, f'{where}{on} ({p}/{v})'))
     if not valid:
-        return [prefix + f'No valid trials in {_plural(len(results), "case")}.',
+        return [prefix + f'No valid trials in {_plural(len(cases), "case")}.',
                 'There is nothing to measure: every trial was invalid.',
                 'Fix the causes of the invalid trials (see the table below), then run again.'], rerun(summary)
     low, ci = min(rows), stats.wilson(passes, valid)
     weakest = f' Weakest: {low[1]}.' if len(rows) > 1 and low[0] < 1 else ''
-    named = [f'`{a}`' + (' (zero-tolerance)' if zero else '') for a, zero in others.items()]
+    named = [a + (' (zero-tolerance)' if zero else '') for a, zero in others.items()]
     also = (f', but {hidden} of those failed another check: {_join(named)}' if hidden and named else '')
-    zero = [f'`{a}`' for a, z in others.items() if z]
+    zero = [a for a, z in others.items() if z]
     sure = (f'{len(setups)} setups ran side by side without a base, so these are pass rates (see each setup in '
             'the table below), not a before-and-after verdict.' if len(setups) > 1 else
             f'One setup only, so this is a pass rate ({ci[0] * 100:.0f}–{ci[1] * 100:.0f}% with 95% confidence), '
@@ -375,9 +482,12 @@ def _single(summary, results, prefix):
     command = _baseline_command(summary)
     first = (f"Read the trials that failed {_join(zero)} first: a zero-tolerance rule must never fail. "
              if zero else '')
-    return [prefix + f'{_plural(len(results), "case")} ran: the main check passed {passes} of {valid} trials'
-            + also + '.' + weakest, sure,
-            first + f'To see whether a change helps, compare it with this baseline: `{command}`.'], command
+    ran = _plural(len(cases), 'case') + (f' ran on {len(hosts)} hosts' if len(hosts) > 1 else ' ran')
+    compare = ('To see whether your setup helps on these cases, compare it with no setup'
+               if '--base NONE --head WORKTREE' in command else
+               'To see whether a change helps, compare it with this baseline')
+    return [prefix + f'{ran}: the main check passed {passes} of {valid} trials' + also + '.' + weakest, sure,
+            first + f'{compare}: `{command}`.'], command
 
 
 def _same(summary, results, prefix):
@@ -395,6 +505,13 @@ def _same(summary, results, prefix):
     return [prefix + 'Both sides ran the same setup, and ' + ('the case agreed.' if n == 1 else f'all {n} cases agreed.'),
             'An A/A run measures noise; none showed enough to fake a verdict.',
             'These cases are stable enough to gate on. Keep this run as their noise floor.'], None
+
+
+def small_run(summary):
+    """True when a `non-inferior` result of the run carries the underpowered qualifier: no drop was seen, but
+    the run was too small to rule out a large one."""
+    return any(_verdict(r) == 'non-inferior' and 'underpowered' in ((r.get('interpretation') or {}).get('qualifiers') or [])
+               for *_, r in _results(summary))
 
 
 def as_dict(summary):

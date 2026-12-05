@@ -99,12 +99,14 @@ and Fisher p-values) and `interpretation`, which reads it for people and tools:
 | `primary.intervals_overlap` | `true` when the base and head intervals overlap |
 | `deciding_assertion`, `deciding_p_value` | The assertion the reading rests on and its gate p-value: adjusted under a correction, else Fisher. For `inconclusive`, the assertion with the largest drop. With `zero_tolerance` evidence, the failing zero-tolerance assertion, and the p-value is `null` |
 | `underpowered` | `true` when the difference is not significant and the run had fewer trials than `trials_needed` |
+| `qualifiers` | Limits on what the verdict claims, never changing it: `underpowered` (a `non-inferior` that could have missed a large drop) and `setup_unused` (the head arm's skills loaded in under half its trials). See [Statistics](statistics.md#next-step-trials-needed) |
 | `trials_needed` | Trials per revision to detect the observed change with 80% power, on the primary assertion or, for `inconclusive`, on `deciding_assertion`; `null` when there is no change, or with `zero_tolerance` evidence on an `inconclusive` result |
 | `detectable_change` | The smallest change, as a fraction, that the run's trial count could detect in at least one direction, on the same assertion as `trials_needed`; `null` when no change up to 100 points could be detected |
 | `alpha` | The per-test threshold behind `trials_needed`: `multiple_comparisons.alpha` (0.05, or the per-look threshold of a sequential run), divided by `family_size` under a correction |
 | `explanation`, `recommendation` | The same reading as text; the `markdown` and `comment` formats print these |
 
 Every arm summary also has `primary_ci` and `assertion_ci` (`{assertion: [low, high]}`),
+`skills_loaded` (`{loaded, trials}` over valid trials with trigger `auto`, or `null` without any),
 and `<metric>_values` and `<metric>_median` for `cost_usd`, `num_turns`,
 `tool_errors`, and `wall_s` over valid trials. A comparison adds `efficiency`:
 per metric, `base_median`, `head_median`, `shift` (`higher`, `lower`, or `none`:

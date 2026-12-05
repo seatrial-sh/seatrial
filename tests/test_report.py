@@ -576,7 +576,7 @@ class HeadlineTests(unittest.TestCase):
     def test_a_zero_tolerance_failure_on_both_sides_is_not_called_a_drop(self):
         what, sure, step = self.lines(headed(both=comparison(arm(preserved=9), arm(preserved=9))))
         self.assertEqual(what, 'Cannot call your change to skills safe: `preserved` failed in case both with and '
-                               'without it.')
+                               'without it (9/10 passed with it, 9/10 without).')
         self.assertTrue(sure.startswith('Settled for now'))
         self.assertIn('more trials do not change this verdict', step)
 
@@ -623,6 +623,73 @@ class HeadlineTests(unittest.TestCase):
         self.assertEqual(what, 'Both sides ran the same setup, and the case agreed.')
         data['cases']['x']['hosts']['fake']['noise'] = {'noisy': True}
         self.assertIn('1 of 1 cases still disagreed: x', self.lines(data)[0])
+
+    def test_a_drop_within_the_margin_is_named_and_the_small_run_qualified(self):
+        base, head = arm(valid=5, behavior=3), arm(valid=5, behavior=1)
+        decision = stats.decide(ASSERTIONS, 'behavior', base, head, 5)
+        meaning = stats.interpret(ASSERTIONS, 'behavior', base, head, decision)
+        self.assertEqual(decision['verdict'], 'non-inferior')  # 2 trials is the margin at n=5: a point rule.
+        self.assertEqual(meaning['qualifiers'], ['underpowered'])
+        data = headed(steady=comparison(arm(), arm()),
+                      fell={'arms': {'base': base, 'head': head}, 'decision': decision, 'interpretation': meaning})
+        data['cases']['fell']['assertions'] = ASSERTIONS
+        what, _, step = self.lines(data)
+        self.assertIn('Still, `behavior` fell from 3/5 to 1/5 in case fell: within the two-trial margin', what)
+        self.assertTrue(step.startswith('Nothing got significantly worse'), step)
+        from seatrial import report as report_
+        self.assertIn('non-inferior, underpowered', report_.verdict_text(data['cases']['fell']['hosts']['fake']))
+
+    def test_a_run_that_needs_more_than_max_n_says_so_instead_of_a_command(self):
+        from seatrial import headline
+        data = headed(x=comparison(arm(), arm(behavior=8)))
+        data.update(n=10, setups={'base': {'name': None, 'revision': 'main'}, 'head': {'name': None, 'revision': 'WORKTREE'}})
+        found = headline.as_dict(data)
+        self.assertIsNone(found['next_command'])
+        self.assertIn('needs more than the 10 trials per side `[limits] max_n` allows', found['next'])
+
+    def test_several_hosts_count_results_not_cases(self):
+        data = headed(x=comparison(arm(behavior=9), arm(behavior=2)))
+        data['cases']['x']['hosts']['other'] = comparison(arm(), arm())
+        what, _, _ = self.lines(data)
+        self.assertIn('(1 of 2 results got worse)', what)
+
+    def test_a_none_base_reads_as_the_skills_not_a_change_to_them(self):
+        data = headed({'base': {'name': 'NONE', 'tree': None}, 'head': {'name': 'WORKTREE', 'tree': 'b'}},
+                      x=comparison(arm(behavior=2), arm(behavior=9)))
+        data['setups'] = {'base': {'name': None, 'revision': 'NONE'}, 'head': {'name': None, 'revision': 'WORKTREE'}}
+        self.assertTrue(self.lines(data)[0].startswith('Your skills helped'))
+
+    def test_a_head_arm_that_never_loaded_its_skills_is_flagged(self):
+        head = dict(arm(), skills_loaded={'loaded': 1, 'trials': 10})
+        data = headed(x={'arms': {'base': arm(), 'head': head}})
+        data.update(n=10, cases={'x': dict(data['cases']['x'], assertions=ASSERTIONS)},
+                    setups={'base': {'name': None, 'revision': 'NONE'}, 'head': {'name': None, 'revision': 'WORKTREE'}})
+        data = report.correct(data, 'none')
+        result = data['cases']['x']['hosts']['fake']
+        self.assertIn('setup_unused', result['interpretation']['qualifiers'])
+        self.assertTrue(report.verdict_text(result).endswith(', setup unused'))
+        _, sure, _ = self.lines(data)
+        self.assertTrue(sure.startswith('The skills loaded in only 1 of 10 head trials (x), so this mostly measures'),
+                        sure)
+        # An arm that mounts no skills, or an older summary without the count, is never flagged.
+        self.assertFalse(report.setup_unused(data, head, 'base'))
+        self.assertFalse(report.setup_unused(data, arm(), 'head'))
+        self.assertFalse(report.setup_unused(data, dict(arm(), skills_loaded=None), 'head'))  # No auto trial.
+
+    def test_one_case_on_two_hosts_is_one_case_and_names_each_host(self):
+        data = summary(solo={'arms': {'head': arm(valid=1, behavior=0)}})
+        data['cases']['solo']['hosts']['other'] = {'arms': {'head': arm(valid=1, behavior=1)}}
+        what, _, _ = self.lines(data)
+        self.assertEqual(what, '1 case ran on 2 hosts: the main check passed 1 of 2 trials. Weakest: solo on fake (0/1).')
+
+    def test_a_run_of_the_working_tree_points_to_a_compare_with_no_setup(self):
+        from seatrial import headline
+        data = summary(solo={'arms': {'run': arm(behavior=7)}})
+        data.update(arms=['run'], n=10, setups={'run': {'name': None, 'role': 'run', 'revision': 'WORKTREE'}})
+        found = headline.as_dict(data)
+        self.assertEqual(found['next_command'],
+                         'seatrial compare --base NONE --head WORKTREE --case solo --host fake --dry-run')
+        self.assertIn('compare it with no setup', found['next'])
 
     def test_one_arm_gives_a_pass_rate_and_points_to_compare(self):
         what, sure, step = self.lines(summary(solo={'arms': {'head': arm(behavior=7)}},
@@ -703,7 +770,10 @@ class BadgeTests(unittest.TestCase):
     def test_each_verdict_has_its_message_and_color(self):
         self.assertEqual(self.badge(headed(x=comparison(arm(behavior=2), arm(behavior=9)))), ('improved', '4FD1FF'))
         self.assertEqual(self.badge(headed(x=comparison(arm(), arm(behavior=7)))), ('inconclusive', 'FFD166'))
-        self.assertEqual(self.badge(headed(x=comparison(arm(), arm()))), ('no regression', '7CF5C8'))
+        # 10/10 against 10/10 cannot rule out a 52-point drop, so the badge says the run was small.
+        self.assertEqual(self.badge(headed(x=comparison(arm(), arm()))), ('no regression (small run)', '7CF5C8'))
+        large = comparison(arm(valid=30, behavior=27), arm(valid=30, behavior=27))
+        self.assertEqual(self.badge(headed(x=large)), ('no regression', '7CF5C8'))
 
     def test_a_regression_wins_over_an_improvement(self):
         data = headed(better=comparison(arm(behavior=2), arm(behavior=9)),

@@ -97,7 +97,11 @@ def verdict_text(result):
     floor = result.get('noise_floor')
     if floor:
         text += ', floor stale' if floor.get('stale') else ', within noise' if floor['within'] else ', beyond noise'
-    return f'{text}, underpowered' if (result.get('interpretation') or {}).get('underpowered') else text
+    meaning = result.get('interpretation') or {}
+    qualifiers = meaning.get('qualifiers') or []
+    if 'underpowered' in qualifiers or meaning.get('underpowered'):
+        text += ', underpowered'
+    return text + (', setup unused' if 'setup_unused' in qualifiers else '')
 
 
 # Metrics compared between arms over valid trials, with the Mann-Whitney test lines_added uses.
@@ -177,6 +181,10 @@ def summarize_arm(case, records):
             'commands_mean': _mean([r['commands'] for r in valid if r.get('commands') is not None]),
             'final_words_mean': _mean([r['final_words'] for r in valid if 'final_words' in r]),
             'cost_usd_total': round(sum(costs), 4) if costs else None,
+            # Valid trials with trigger auto that loaded any skill: a low share means the setup was not used.
+            # None without such trials; an explicit prompt names the skill, and a host may not trace that read.
+            'skills_loaded': ({'loaded': sum(1 for r in auto if r.get('skills')), 'trials': len(auto)}
+                              if (auto := [r for r in valid if r.get('trigger') == 'auto']) else None),
             'isolation_warnings': sum(1 for r in records if r.get('foreign_skills') or r.get('unknown_skills') or r.get('outside_access')),
             **measured}
 
@@ -205,6 +213,17 @@ def summarize(meta, records, cases, correction='none'):
     costs = [r['cost_usd'] for r in records if isinstance(r.get('cost_usd'), (int, float))]
     summary['cost_usd_total'] = round(sum(costs), 4) if costs else None
     return correct(summary, correction)
+
+
+def setup_unused(summary, head, key):
+    """True when the head arm mounts skills but they loaded in fewer than half of its valid trials with
+    trigger auto, so the comparison mostly measures the agent without them. False for older summaries."""
+    from seatrial import arms
+    setup = (summary.get('setups') or {}).get(key)
+    loaded = head.get('skills_loaded')
+    if not setup or not isinstance(loaded, dict) or not loaded.get('trials') or not arms.mounts_skills(setup):
+        return False
+    return loaded['loaded'] * 2 < loaded['trials']
 
 
 def correct(summary, method):
@@ -263,6 +282,8 @@ def correct(summary, method):
         result['interpretation'] = stats.interpret(entry['assertions'], entry['primary'], result['arms'][pair[0]],
                                                    result['arms'][pair[1]], result['decision'],
                                                    alpha=alpha, test_alpha=test_alpha, rerun_alpha=rerun_alpha)
+        if setup_unused(summary, result['arms'][pair[1]], pair[1]):
+            result['interpretation']['qualifiers'].append('setup_unused')
         if result['decision']['cost']:
             cost = result['efficiency']['cost_usd']
             result['interpretation']['explanation'] += (

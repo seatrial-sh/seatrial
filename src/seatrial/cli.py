@@ -1355,6 +1355,9 @@ def command_schema(parser, args):
             'primary': '{assertion, base, head, difference, p_value, intervals_overlap}; base and head are '
                        '{passes, valid, rate, ci: [low, high], margin}',
             'underpowered': 'bool: not significant, and the run had fewer trials than the observed change needs',
+            'qualifiers': 'list of ' + ', '.join(stats.QUALIFIERS) + ': limits on what the verdict claims; '
+                          'underpowered is a non-inferior that could have missed a drop over 50 points, '
+                          'setup_unused is a head arm whose skills loaded in under half its valid trials',
             'trials_needed': 'int | None: trials per revision to detect the observed change with 80% power at '
                              'alpha, on the primary assertion or, for inconclusive, on deciding_assertion',
             'detectable_change': 'float | None: smallest change the run could detect, on the trials_needed '

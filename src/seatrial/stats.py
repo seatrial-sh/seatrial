@@ -88,6 +88,13 @@ def detectable_change(rate, n, alpha=ALPHA):
 
 # Evidence levels, from the rule that set the verdict. Stable values for tools that parse summaries.
 EVIDENCE = ('zero_tolerance', 'strong', 'significant', 'not_significant', 'insufficient_trials')
+# Qualifiers that limit what a verdict claims; interpret() and report.correct() add them.
+#   underpowered  non-inferior, but the run cannot rule out a large drop: the observed change needs more
+#                 trials than ran, or no drop of SMALL_RUN or less is detectable at these trials
+#   setup_unused  the head arm mounts skills, but they loaded in fewer than half of its valid trials
+QUALIFIERS = ('underpowered', 'setup_unused')
+# Above this detectable change (as a fraction), a non-inferior run is too small to call a change safe.
+SMALL_RUN = 0.5
 
 
 def rate(c, n):
@@ -122,7 +129,7 @@ def interpret(assertions, primary, base, head, decision, alpha=ALPHA, test_alpha
               'deciding_p_value': None,
               'primary': {'assertion': primary, 'base': b, 'head': h, 'difference': None, 'p_value': None,
                           'intervals_overlap': None},
-              'underpowered': False, 'trials_needed': None, 'detectable_change': None,
+              'underpowered': False, 'trials_needed': None, 'detectable_change': None, 'qualifiers': [],
               'alpha': round(test_alpha, 6), 'explanation': None, 'recommendation': None}
     if decision.get('reason'):
         result['explanation'] = f"Not compared: {decision['reason']}."
@@ -190,6 +197,10 @@ def interpret(assertions, primary, base, head, decision, alpha=ALPHA, test_alpha
             result['explanation'] += " No assertion dropped by more than two trials' worth."
         # Equal rates leave nothing to size: a clean regression guard already holds.
         result['underpowered'] = needed is not None and needed > n
+        detectable = result['detectable_change']
+        if verdict == 'non-inferior' and (result['underpowered'] or detectable is None or detectable > SMALL_RUN):
+            # The 2-trial margin is a point rule, not a bound: say when the run is too small to back it.
+            result['qualifiers'].append('underpowered')
     if 'verdict_uncorrected' in decision:
         result['explanation'] += (f" Without the multiple-comparison correction the verdict would be "
                                   f"`{decision['verdict_uncorrected']}`.")
