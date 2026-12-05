@@ -119,9 +119,10 @@ seatrial check
 3. It runs `check-case` on those cases, with no model calls, and stops with
    exit 3 if a grader is broken.
 4. It compares the merge base with your working tree on each host's configured
-   model: 5 trials per side, and 10 only for a case whose result is still open
-   (a sequential compare with a Holm correction). `--n N` raises or lowers
-   that most, up to `max_n`.
+   model: 5 trials per side, a guard against regressions, with a Holm
+   correction. To claim an improvement, pass `--n 10`: a sequential compare
+   that stops at 5 for a case whose result is clear and goes on to 10 for the
+   rest. `--n N` sets the most, up to `max_n`.
 5. It prints the verdict as three plain sentences, then the tables, and exits 4
    on a `regressed` verdict.
 
@@ -129,6 +130,18 @@ When only cases changed, both sides would run the same setup, so `check` runs
 `check-case` and no trials. When nothing relevant changed, it says so and
 exits 0. `seatrial check --dry-run` shows what it found and the trial plan
 without spending quota.
+
+A plan with more trials than `max_runs` stops before any trial. The error lists
+smaller plans that fit, each with its trial count, such as one host at a time
+(`--host`), fewer trials (`--n 5`), one suite or one case on `run` and
+`compare`; or raise `[limits] max_runs` in `seatrial.toml`.
+
+`--dry-run` also estimates the cost: `cost_estimate_usd` in the JSON is the
+median recorded cost of one trial of each model in past runs on this machine,
+times the most trials the plan can run. It is `null` when a model has no
+recorded cost, or its host reports none; `cost_estimate.unknown` lists those
+models. `--max-cost-usd` counts only reported cost, so it cannot stop a host
+that reports none: the plan warns, and `--n` or `--max-runs` bound it instead.
 
 ## Run and compare
 

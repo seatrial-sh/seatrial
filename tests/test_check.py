@@ -65,7 +65,10 @@ class CheckTests(FakeProject, unittest.TestCase):
         self.assertEqual(data['check']['compared'], ['demo-001', 'demo-002'])
         self.assertEqual(data['check']['base'], main)
         self.assertEqual({k: s['revision'] for k, s in data['setups'].items()}, {'base': main[:12], 'head': 'WORKTREE'})
-        self.assertEqual(data['count'], 2 * 2 * 10)  # Two cases, two arms, at most ten trials each.
+        self.assertEqual(data['count'], 2 * 2 * 5)  # Two cases, two arms, a guard of five trials each.
+        ok, data = self.check('--dry-run', '--n', '10')  # A claim: looks at 5 and 10.
+        self.assertTrue(ok, data)
+        self.assertEqual(data['count'], 2 * 2 * 10)
         ok, data = self.check('--dry-run', '--n', '6')
         self.assertTrue(ok, data)
         self.assertEqual(data['count'], 2 * 2 * 6)
@@ -80,7 +83,7 @@ class CheckTests(FakeProject, unittest.TestCase):
         self.assertEqual(data['check']['selected_because'],
                          {'demo-001': ['skill demo'], 'demo-002': ['skill demo']})
         summary = data['summary']
-        self.assertEqual(summary['sequential']['looks'], [5, 10])
+        self.assertEqual(summary['sequential']['looks'], [5])
         self.assertEqual(summary['multiple_comparisons']['method'], 'holm')
         self.assertIn('result', data['headline'])
         self.assertIn('next_command', data['headline'])
@@ -88,6 +91,36 @@ class CheckTests(FakeProject, unittest.TestCase):
         ok, text = self.cli('check')
         self.assertTrue(ok, text)
         self.assertIn('Checking against main', text)
+
+    def test_a_plan_over_the_limit_lists_smaller_plans_with_their_counts(self):
+        self.edit('plugin/skills/demo/SKILL.md', '---\nname: demo\ndescription: Edited.\n---\n')
+        out = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(out):
+            cli.main(['--no-color', '--config', str(self.cfg.file), 'check', '--dry-run', '--n', '10', '--max-runs', '30'])
+        self.assertIn('the plan has 40 trials, above max_runs = 30. Smaller plans that fit: --n 5 (20 trials)',
+                      out.getvalue())
+        out = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(out):
+            cli.main(['--no-color', '--config', str(self.cfg.file), 'check', '--dry-run', '--max-runs', '1000'])
+        self.assertIn('--max-runs 1000 is above the project limit of 100; raise [limits] max_runs', out.getvalue())
+
+    def test_a_dry_run_estimates_cost_from_past_runs_or_says_why_not(self):
+        self.edit('plugin/skills/demo/SKILL.md', '---\nname: demo\ndescription: Edited.\n---\n')
+        ok, data = self.check('--dry-run')
+        self.assertIsNone(data['cost_estimate_usd'])
+        self.assertEqual(data['cost_estimate']['unknown'], list(data['per_model']))
+        with mock.patch.object(cli.history, 'typical_cost', return_value=0.05), \
+                mock.patch.object(self.fake, 'reports_cost', True, create=True):
+            ok, data = self.check('--dry-run')
+        self.assertEqual(data['cost_estimate_usd'], round(0.05 * data['count'], 2))
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            cli.main(['--no-color', '--config', str(self.cfg.file), 'check', '--dry-run', '--max-cost-usd', '5'])
+        self.assertIn('fake reports no cost, so --max-cost-usd cannot stop their trials', err.getvalue())
+        with mock.patch.object(cli.history, 'typical_cost', return_value=0.05):  # A host with no cost stays unknown.
+            estimate = cli.cost_estimate({'codex:luna': 10, 'claude:haiku': 10}, {'codex': False, 'claude': True})
+        self.assertEqual(estimate['unknown'], ['codex:luna'])
+        self.assertIsNone(estimate['usd'])
 
     def test_case_only_changes_run_check_case_and_no_trials(self):
         toml = self.cfg.cases / 'demo/demo-002/case.toml'

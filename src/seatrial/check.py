@@ -21,6 +21,9 @@ from seatrial.workspace import WORKTREE
 
 # Trials per arm at each look: stop at 5 when the verdict is clear, else go on to 10.
 LOOKS = (5, 10)
+# Trials per arm `check` runs by default: a guard against regressions. Claiming an improvement takes
+# --n 10, which adds the look at 10.
+GUARD_N = 5
 # Reasons from cases.affected() that mean the mounted setup changed, not only a case.
 SETUP_REASONS = ('skill ', 'skills file ')
 
