@@ -906,6 +906,11 @@ def publish(args, meta, records, chosen, work, name='summary.json', command=None
     if getattr(args, 'noise_reference', None):
         meta = dict(meta, noise_reference=args.noise_reference)
     summary = report.summarize(meta, records, chosen, correction)
+    if any(r.get('zero_tolerance') for e in summary['cases'].values() for r in e['hosts'].values()):
+        try:  # Earlier base failures of the assertion: is the rule flaky without the change?
+            report.add_zero_history(summary, history.read()[0], str(work))
+        except Exception as error:  # The history is context; a broken file never loses the run's result.
+            print(ui.warn(f'could not read the trend history: {type(error).__name__}: {error}'), file=sys.stderr)
     (work / name).write_text(json.dumps(summary, indent=2) + '\n')
     if command:
         record_history(summary, records, work, command)
@@ -1357,7 +1362,8 @@ def command_schema(parser, args):
             'underpowered': 'bool: not significant, and the run had fewer trials than the observed change needs',
             'qualifiers': 'list of ' + ', '.join(stats.QUALIFIERS) + ': limits on what the verdict claims; '
                           'underpowered is a non-inferior that could have missed a drop over 50 points, '
-                          'setup_unused is a head arm whose skills loaded in under half its valid trials',
+                          'setup_unused is a head arm whose skills loaded in under half its valid trials, '
+                          'flaky_base is a zero-tolerance regression whose assertion also failed without the change',
             'trials_needed': 'int | None: trials per revision to detect the observed change with 80% power at '
                              'alpha, on the primary assertion or, for inconclusive, on deciding_assertion',
             'detectable_change': 'float | None: smallest change the run could detect, on the trials_needed '

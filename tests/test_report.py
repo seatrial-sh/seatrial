@@ -541,10 +541,62 @@ class HeadlineTests(unittest.TestCase):
                                '(1 of 2 cases got worse).')
         self.assertTrue(step.startswith('Do not merge it as is'))
 
-    def test_a_new_zero_tolerance_failure_is_certain(self):
-        what, sure, _ = self.lines(headed(broken=comparison(arm(), arm(preserved=9))))
-        self.assertIn('`preserved` failed in case broken, which it never did before', what)
-        self.assertTrue(sure.startswith('Certain'))
+    def test_a_new_zero_tolerance_failure_blocks_without_claiming_the_cause(self):
+        data = headed(broken=comparison(arm(), arm(preserved=9)))
+        data.update(n=10, cases={'broken': dict(data['cases']['broken'], assertions=ASSERTIONS)})
+        data['cases']['broken']['hosts']['fake']['arms']['head']['zero_failures'] = {'preserved': ['0a1b2c3d']}
+        data = report.correct(data, 'none')
+        what, sure, step = self.lines(data)
+        self.assertIn('`preserved` failed in case broken, which it never did in 10 base trials', what)
+        self.assertTrue(sure.startswith('Blocked by a rule, not proven: `preserved` must never fail, and it failed '
+                                        'in 1 of 10 head trials (trial 0a1b2c3d). Base passed 10/10'), sure)
+        self.assertIn('a failure rate up to 28% fits 10 trials', sure)
+        self.assertNotIn('flaky', sure)
+        self.assertEqual(step, 'Do not merge it as is: read trial 0a1b2c3d of broken, fix the change, and compare '
+                               'again.')
+        self.assertNotIn('flaky_base', data['cases']['broken']['hosts']['fake']['interpretation']['qualifiers'])
+
+    def test_a_zero_tolerance_rule_that_fails_without_the_change_is_called_flaky(self):
+        data = headed(broken=comparison(arm(), arm(preserved=9)))
+        data['cases']['broken']['hosts']['other'] = comparison(arm(preserved=7), arm(preserved=7))
+        data.update(n=10, cases={'broken': dict(data['cases']['broken'], assertions=ASSERTIONS)})
+        data = report.correct(data, 'none')
+        result = data['cases']['broken']['hosts']['fake']
+        self.assertEqual(result['zero_tolerance']['base_failures_elsewhere'], [{'host': 'other', 'passes': 7, 'valid': 10}])
+        self.assertIn('flaky_base', result['interpretation']['qualifiers'])
+        _, sure, step = self.lines(data)
+        self.assertIn('Without the change it also failed on other (7/10). So the rule looks flaky', sure)
+        self.assertTrue(step.startswith('Read the failing trials of broken first'), step)
+        self.assertEqual(result['decision']['verdict'], 'regressed')  # The gate stays: only the claim changes.
+
+    def test_earlier_base_failures_in_the_history_mark_the_rule_flaky(self):
+        data = headed(broken=comparison(arm(), arm(preserved=9)))
+        identity = {'version': 1, 'grader_sha256': 'g'}
+        data.update(n=10, cases={'broken': dict(data['cases']['broken'], assertions=ASSERTIONS, identity=identity)})
+        data = report.correct(data, 'none')
+        rows = [{'case_id': 'broken', 'grader_sha256': 'g', 'verdict': None, 'run_dir': 'old', 'valid': 10,
+                 'assertion_passes': {'preserved': 8}},
+                {'case_id': 'broken', 'grader_sha256': 'g', 'verdict': 'regressed', 'run_dir': 'old', 'valid': 10,
+                 'assertion_passes': {'preserved': 1}},  # A head arm judged another change: not counted.
+                {'case_id': 'broken', 'grader_sha256': 'other', 'verdict': None, 'run_dir': 'older', 'valid': 10,
+                 'assertion_passes': {'preserved': 0}}]  # Another grader measured something else.
+        report.add_zero_history(data, rows, 'new')
+        result = data['cases']['broken']['hosts']['fake']
+        self.assertEqual(result['zero_tolerance']['history'], {'failures': 2, 'trials': 10, 'runs': 1})
+        self.assertIn('flaky_base', result['interpretation']['qualifiers'])
+        self.assertIn('Earlier base trials of this case failed it 2 of 10 times.', self.lines(data)[1])
+        # A later correction keeps the stored history.
+        again = report.correct(data, 'holm')['cases']['broken']['hosts']['fake']
+        self.assertEqual(again['zero_tolerance']['history']['failures'], 2)
+        self.assertIn('flaky_base', again['interpretation']['qualifiers'])
+
+    def test_an_arm_names_the_trials_that_failed_a_zero_tolerance_assertion(self):
+        from types import SimpleNamespace
+        case = SimpleNamespace(assertions=ASSERTIONS, primary='behavior')
+        records = [{'status': 'completed', 'pass': ok, 'wall_s': 1, 'trial_dir': f'/w/trials/t{i}',
+                    'assertions': [{'id': 'behavior', 'passed': True}, {'id': 'preserved', 'passed': ok}]}
+                   for i, ok in enumerate([True, False, True, False])]
+        self.assertEqual(report.summarize_arm(case, records)['zero_failures'], {'preserved': ['t1', 't3']})
 
     def test_an_unsettled_drop_says_how_many_trials_settle_it(self):
         what, sure, step = self.lines(headed(unclear=comparison(arm(), arm(behavior=7))))

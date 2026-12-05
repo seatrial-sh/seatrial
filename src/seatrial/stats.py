@@ -92,7 +92,9 @@ EVIDENCE = ('zero_tolerance', 'strong', 'significant', 'not_significant', 'insuf
 #   underpowered  non-inferior, but the run cannot rule out a large drop: the observed change needs more
 #                 trials than ran, or no drop of SMALL_RUN or less is detectable at these trials
 #   setup_unused  the head arm mounts skills, but they loaded in fewer than half of its valid trials
-QUALIFIERS = ('underpowered', 'setup_unused')
+#   flaky_base    a zero-tolerance regression whose assertion also failed without the change: in the base
+#                 arm on another host of the run, or in earlier base trials of the case (trend history)
+QUALIFIERS = ('underpowered', 'setup_unused', 'flaky_base')
 # Above this detectable change (as a fraction), a non-inferior run is too small to call a change safe.
 SMALL_RUN = 0.5
 

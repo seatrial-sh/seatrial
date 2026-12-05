@@ -99,7 +99,7 @@ and Fisher p-values) and `interpretation`, which reads it for people and tools:
 | `primary.intervals_overlap` | `true` when the base and head intervals overlap |
 | `deciding_assertion`, `deciding_p_value` | The assertion the reading rests on and its gate p-value: adjusted under a correction, else Fisher. For `inconclusive`, the assertion with the largest drop. With `zero_tolerance` evidence, the failing zero-tolerance assertion, and the p-value is `null` |
 | `underpowered` | `true` when the difference is not significant and the run had fewer trials than `trials_needed` |
-| `qualifiers` | Limits on what the verdict claims, never changing it: `underpowered` (a `non-inferior` that could have missed a large drop) and `setup_unused` (the head arm's skills loaded in under half its trials). See [Statistics](statistics.md#next-step-trials-needed) |
+| `qualifiers` | Limits on what the verdict claims, never changing it: `underpowered` (a `non-inferior` that could have missed a large drop), `setup_unused` (the head arm's skills loaded in under half its trials), and `flaky_base` (a zero-tolerance regression whose assertion also failed without the change). See [Statistics](statistics.md#next-step-trials-needed) |
 | `trials_needed` | Trials per revision to detect the observed change with 80% power, on the primary assertion or, for `inconclusive`, on `deciding_assertion`; `null` when there is no change, or with `zero_tolerance` evidence on an `inconclusive` result |
 | `detectable_change` | The smallest change, as a fraction, that the run's trial count could detect in at least one direction, on the same assertion as `trials_needed`; `null` when no change up to 100 points could be detected |
 | `alpha` | The per-test threshold behind `trials_needed`: `multiple_comparisons.alpha` (0.05, or the per-look threshold of a sequential run), divided by `family_size` under a correction |
@@ -107,6 +107,7 @@ and Fisher p-values) and `interpretation`, which reads it for people and tools:
 
 Every arm summary also has `primary_ci` and `assertion_ci` (`{assertion: [low, high]}`),
 `skills_loaded` (`{loaded, trials}` over valid trials with trigger `auto`, or `null` without any),
+`zero_failures` (`{assertion: [trial folder]}` for failed zero-tolerance assertions, at most 5 each),
 and `<metric>_values` and `<metric>_median` for `cost_usd`, `num_turns`,
 `tool_errors`, and `wall_s` over valid trials. A comparison adds `efficiency`:
 per metric, `base_median`, `head_median`, `shift` (`higher`, `lower`, or `none`:
@@ -117,6 +118,12 @@ and never changes `decision.verdict`. `decision.effect` maps each assertion to
 interval, as fractions; `decision.effect_primary` repeats the primary entry. A
 decision with a `reason` has no effect.
 [Statistics](statistics.md) explains the method.
+
+A zero-tolerance regression adds `zero_tolerance` to its result: `assertion`,
+`head_failed_trials`, `head_failures`, `head_valid`, `base_passes`, `base_valid`,
+`base_failures_elsewhere` (`[{host, passes, valid}]`, the base arm on the run's other
+hosts), and `history` (`{failures, trials, runs}` from earlier base trials of the case
+with the same grader, or `null`).
 
 `summary.skills` maps each skill to one pooled verdict across its cases and
 hosts on each case's primary assertion: `verdict` (`improved`, `regressed`, or

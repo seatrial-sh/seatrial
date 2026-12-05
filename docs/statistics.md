@@ -85,7 +85,12 @@ p < 0.05 means a difference this large would appear by chance less than 5% of
 the time if the revisions behaved the same. Fisher's test is conservative: its
 real false-positive rate is at or below 5%, so a verdict that rests on a p-value
 errs toward caution. A zero-tolerance `regressed` rests on one failure, not on a
-test: a flaky failure triggers it.
+test: a flaky failure triggers it. It is a gate, not proof that the change
+caused the failure, so the result also records `zero_tolerance`: the head
+trials that failed, the base counts, base failures of the same assertion on the
+run's other hosts, and failures in earlier base trials of the case (from the
+trend history, same grader). When the assertion failed without the change, the
+interpretation carries the `flaky_base` qualifier.
 
 ### Many comparisons
 
@@ -360,6 +365,7 @@ or the exit code:
 | Qualifier | When |
 |---|---|
 | `underpowered` | A `non-inferior` result that is `underpowered`, or whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
+| `flaky_base` | A zero-tolerance `regressed` whose assertion also failed without the change: in the base arm on another host of the run, or in earlier base trials of the case. The verdict and exit code stay; the headline says the rule looks flaky |
 | `setup_unused` | The head arm mounts skills, but they loaded in fewer than half of its valid trials with `trigger = "auto"` (`skills_loaded` in the arm summary), so the run measures the agent without the skill more than the skill |
 
 ## Noise floor: A/A runs
@@ -622,7 +628,7 @@ and the next step. The rules, in order:
 
 | First match | Result line | Certainty line | Next step |
 |---|---|---|---|
-| Any `regressed` | "made things worse", the first regressed case and its counts | From its `evidence`: certain (zero tolerance), very likely (`strong`), or likely (`significant`) | Do not merge as is |
+| Any `regressed` | "made things worse", the first regressed case and its counts | From its `evidence`: blocked by a rule but not proven (zero tolerance: the failing trials, how many base failures the base count still allows, and failures without the change), very likely (`strong`), or likely (`significant`) | Do not merge as is; for a `flaky_base` rule, read the failing trials first and fix the rule if the change is not the cause |
 | Any `improved` | "helped", the first improved case and its counts | As above | Keep the change; rerun any `inconclusive` case |
 | Any `inconclusive` | "too early to tell", the assertion that dropped; or, when a zero-tolerance assertion failed on both sides, "cannot call it safe" | Not settled; or settled for now (zero tolerance) | The case's `recommendation`, such as `--n 22` or fix the assertion first |
 | All `non-inferior` | "no sign that it hurt", passes after and before | The drop the run could have missed: the largest `detectable_change`, or that the run is too small to rule out a drop when a case has none | Safe to keep, or, when the run could miss a drop over 50 points or has no `detectable_change`, run more trials (and raise `[limits] max_n` when that needs more than it allows); how many trials would show a gain |
