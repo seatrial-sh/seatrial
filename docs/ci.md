@@ -80,7 +80,8 @@ fields.
 `--format badge` and `--format html` work on `run`, `compare`, `check`, and
 `report`. Both read only the stored summary, so `seatrial report RUN_DIR`
 renders them from any saved run, including runs made before these formats
-existed. Neither changes a verdict or an exit code.
+existed. Neither changes a verdict or an exit code. With `--json` as well, the
+badge or page still prints: `--json` then only makes errors JSON.
 
 ### README badge
 

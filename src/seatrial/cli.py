@@ -22,6 +22,10 @@
   seatrial hosts                list host adapters and CLI versions
   seatrial schema               print the case, evidence, and exit-code contract
 
+Selectors pick cases: case IDs (`seatrial run demo-001` or --case demo-001), --skill,
+--rule, --suite, --host, --holdout, and --changed REF; trend takes case IDs, --skill,
+--host, and --arm.
+
 REV is a Git revision, WORKTREE (the default head) for the skill files in this
 checkout, including uncommitted changes, or NONE for a baseline with no skill loaded
 and the plain request. `run` and `compare` call host CLIs and spend
@@ -72,6 +76,7 @@ def fail(message, code):
 
 
 def add_selectors(parser):
+    parser.add_argument('case_ids', nargs='*', default=[], metavar='CASE', help='Case ID; the same as --case ID')
     parser.add_argument('--case', action='append', default=[], help='Case ID; repeatable')
     parser.add_argument('--skill', action='append', default=[], help='Skill name; repeatable')
     parser.add_argument('--rule', action='append', default=[], help='Rule ID from case.toml; repeatable')
@@ -200,6 +205,9 @@ def build_parser():
     checking = commands.add_parser('check-case', help='Check case graders without model calls: the untouched '
                                    'project must fail, solve() must pass')
     add_selectors(checking)
+    checking.add_argument('--verbose', action='store_true',
+                          help='List every check of every case; by default only failures and warnings, and a '
+                               'warning many cases share once')
     add_json(checking)
     workflow = commands.add_parser('ci', help='Write a GitHub Actions workflow that runs `seatrial check` on each '
                                    'pull request and comments the verdict. Runs no trials')
@@ -286,6 +294,7 @@ def build_parser():
         add_correction(sub, default=None)
         add_json(sub)
     trend = commands.add_parser('trend', help='Show results of each case across runs, with identity changes marked')
+    trend.add_argument('case_ids', nargs='*', default=[], metavar='CASE', help='Case ID; the same as --case ID')
     trend.add_argument('--case', action='append', default=[], help='Case ID; repeatable')
     trend.add_argument('--skill', action='append', default=[], help='Skill name; repeatable')
     trend.add_argument('--host', action='append', default=[], help='Host adapter; repeatable')
@@ -312,6 +321,9 @@ def build_parser():
     add_json(schema)
     commands.add_parser('interactive', help='Start interactive mode')
     return parser
+
+
+PAGES = ('badge', 'html')  # Formats that are a file of their own: they print as asked, even with --json.
 
 
 def emit(args, data, text):
@@ -398,18 +410,33 @@ def command_check_case(parser, args):
     if args.json:
         print(json.dumps({'ok': not failed, 'cases': results}, indent=2))
     else:
-        print(check_case_text(results))
+        print(check_case_text(results, args.verbose))
     return EXIT['config'] if failed else EXIT['ok']
 
 
-def check_case_text(results):
+FOLD = 3  # A warning that this many cases share prints once, with its count.
+
+
+def check_case_text(results, verbose=False):
+    """Each case and its checks. Without verbose, only failures and warnings print under a case, and a
+    warning that FOLD or more cases share prints once at the end: real failures stay in sight."""
     marks = {'ok': ui.ok, 'warn': ui.warn, 'fail': ui.bad, 'skip': ui.info}
+    shared = {}
+    for result in results:
+        for item in result['checks']:
+            if item['level'] == 'warn':
+                shared.setdefault((item['check'], item['detail']), []).append(result['case'])
+    folded = {key for key, cases in shared.items() if len(cases) >= FOLD and not verbose}
     lines = []
     for result in results:
         head = ui.ok if result['ok'] else ui.bad
         lines.append(head(ui.style(result['case'], 'bold')))
         for item in result['checks']:
+            if not verbose and (item['level'] in ('ok', 'skip') or (item['check'], item['detail']) in folded):
+                continue
             lines.append('  ' + marks[item['level']](f"{item['check']}  {item['detail']}"))
+    for key in sorted(folded):
+        lines.append(ui.warn(f'{key[0]}  {key[1]}  ({len(shared[key])} cases; --verbose lists each)'))
     failed = sum(not r['ok'] for r in results)
     solved = sum(any(c['check'] == 'reference' and c['level'] == 'ok' for c in r['checks']) for r in results)
     lines.append(ui.style(f"{ui.count(len(results), 'case')} checked, {failed} failed, "
@@ -421,7 +448,7 @@ def emit_nothing(args, data, text):
     """Print a `check` that compared nothing. Badge and HTML still print a `no results` badge or page on
     stdout, so a file it is redirected to stays valid, and the message goes to stderr."""
     fmt = getattr(args, 'format', 'table')
-    if args.json or fmt not in ('badge', 'html'):
+    if fmt not in PAGES:
         emit(args, data, text)
         return
     print(text, file=sys.stderr)
@@ -996,7 +1023,7 @@ def publish(args, meta, records, chosen, work, name='summary.json', command=None
     underpowered = [f'{c} {h}' for c, e in summary['cases'].items() for h, r in e['hosts'].items()
                     if (r.get('interpretation') or {}).get('underpowered')]
     fmt = getattr(args, 'format', 'table')
-    if args.json:
+    if args.json and fmt not in PAGES:
         print(json.dumps({'run_dir': str(work), 'stopped_early': bool(meta.get('stopped_early')),
                           'headline': headline.as_dict(summary),
                           'regressed': regressed, 'underpowered': underpowered, 'summary': summary} | extra(args),
@@ -1078,8 +1105,11 @@ def command_report(parser, args):
     if args.correction or args.noise_floor:  # Rebuilds the interpretation, so a reading is never added twice.
         summary = report.correct(summary, args.correction or (summary.get('multiple_comparisons') or {}).get('method')
                                  or 'none')
-    emit(args, {'run_dir': str(work), 'headline': headline.as_dict(summary), 'summary': summary},
-         report.render(summary, args.format, getattr(args, 'details', False)))
+    text = report.render(summary, args.format, getattr(args, 'details', False))
+    if args.format in PAGES:  # What the user asked for: badge JSON or an HTML page, with or without --json.
+        print(text)
+    else:
+        emit(args, {'run_dir': str(work), 'headline': headline.as_dict(summary), 'summary': summary}, text)
     append_summary(args, summary)
     return EXIT['ok']
 
@@ -1911,6 +1941,8 @@ def main(argv=None):
     parser = build_parser()
     Parser.json_errors = '--json' in (sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    if getattr(args, 'case_ids', None):  # `seatrial run demo-001` reads as `--case demo-001`.
+        args.case = [*args.case, *args.case_ids]
     if args.no_color:
         ui.set_color(False)
     if args.command in (None, 'interactive'):
