@@ -4,12 +4,15 @@ A host CLI writes the request, as a developer would ask for the change: what to 
 names the hidden tests rely on, without the implementation. Two guards keep the answer out:
 
   names       the identifiers and flags the hidden tests use that the commit's source change adds and
-              the parent does not have; the model must name them, or a correct change could fail
+              the parent does not have; the model must name them, or a correct change could fail. From a
+              Python test only the names it imports, or reads on an imported module, count: the helpers
+              and constants it reaches otherwise are internals
   leak check  a request that quotes a changed line of code (not of a documentation file) or names a
               hidden test file is refused; the
               model gets one retry with the reason, then the draft falls back to the commit message
               and the names, with a warning
 """
+import ast
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -99,11 +102,8 @@ def code_lines(diff):
     return found
 
 
-def interface_names(top, parent, sha, tests, diff):
-    """Identifiers and flags the tests use that the change adds and the parent lacks, in test order."""
-    test_tokens = list(dict.fromkeys(t for rel in tests for t in TOKEN.findall(_text(top, sha, rel))))
-    added = set(TOKEN.findall('\n'.join(added_lines(diff))))
-    candidates = [t for t in test_tokens if t in added]
+def _absent(top, parent, candidates):
+    """The candidates no file at parent contains as a whole word, in order."""
     if not candidates:
         return []
     with tempfile.NamedTemporaryFile('w', suffix='.txt') as patterns:
@@ -114,7 +114,58 @@ def interface_names(top, parent, sha, tests, diff):
                                 '-f', patterns.name, parent, '--'], capture_output=True, text=True,
                                errors='replace', env=git_environment(os.environ)).stdout
     present = set(found.split())
-    return [t for t in candidates if t not in present][:MAX_NAMES]
+    return [t for t in candidates if t not in present]
+
+
+def imported(text):
+    """The names a Python test reaches through its imports: what it imports, and the attributes it reads
+    on an imported name (module.function). None when the file does not parse."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    names, aliases = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.update(alias.name.split('.'))
+                aliases.add(alias.asname or alias.name.split('.')[0])
+        elif isinstance(node, ast.ImportFrom):
+            names.update((node.module or '').split('.'))
+            for alias in node.names:
+                names.add(alias.name)
+                aliases.add(alias.asname or alias.name)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
+            names.add(node.attr)
+    return names
+
+
+def interface_names(top, parent, sha, tests, diff):
+    """Identifiers and flags the tests use that the change adds and the parent lacks, in test order.
+
+    From a Python test, only the names it imports or reads on an imported module, and flags: a helper
+    or constant the test reaches some other way is an internal, and naming it tells the agent how to
+    build the change."""
+    tokens = []
+    for rel in tests:
+        text = _text(top, sha, rel)
+        found = TOKEN.findall(text)
+        reach = imported(text) if rel.endswith('.py') else None
+        if reach is not None:
+            found = [t for t in found if t.startswith('-') or t in reach]
+        tokens.extend(found)
+    added = set(TOKEN.findall('\n'.join(added_lines(diff))))
+    return _absent(top, parent, [t for t in dict.fromkeys(tokens) if t in added])[:MAX_NAMES]
+
+
+CODE_NAME = re.compile(r'_|\d|[a-z][A-Z]|^-')  # snake_case, camelCase, a digit, or a flag: not a plain word.
+
+
+def new_names(top, parent, diff):
+    """Code identifiers the change adds outside documentation files that no file at parent has."""
+    tokens = dict.fromkeys(t for line in code_lines(diff) for t in TOKEN.findall(line) if CODE_NAME.search(t))
+    return _absent(top, parent, list(tokens))
 
 
 def leak(text, tests, diff):

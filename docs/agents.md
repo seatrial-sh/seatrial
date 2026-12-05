@@ -248,7 +248,7 @@ branch). The first state that holds wins:
 | `state` | Meaning | `next_command` |
 |---|---|---|
 | `no_config` | No `seatrial.toml` here or above | `seatrial init --json` |
-| `no_cases` | No case besides the smoke case | `seatrial new-case --from-commit HEAD --no-model --json` |
+| `no_cases` | No case besides the smoke case | `seatrial new-case --from-commit HEAD --no-model --json`, with `--skill NAME` when the project has one skill |
 | `no_baseline` | Arms `current` and `no-setup` exist, and no run graded them | the baseline compare with `--dry-run` |
 | `change_to_check` | The branch changed the agent setup against its base | `seatrial check --base REF --dry-run --json` |
 | `stale_baseline` | The setup changed since the newest baseline run | the baseline compare with `--dry-run` |
@@ -349,15 +349,25 @@ To grade a setup on the repository's own code, draft a case from a commit that
 added tests, then check it:
 
 ```sh
-seatrial new-case --from-commit REV --json
+seatrial new-case --from-commit REV --skill SKILL --json
 seatrial check-case --case CASE_ID --json
 ```
 
+Pass `--skill` with the skill the case measures. Leave it out only when the
+commit changes one skill (the draft takes it) or the project has no skills (the
+draft uses `agent`); otherwise the command exits 2 and lists the skills. Use
+`--skill agent` for a case about the whole setup: its trigger is `auto`, so it
+measures discovery as much as any skill.
+
 It runs one or two sessions of the first configured host to write the request;
 pass `--draft-host HOST` to choose it, or `--no-model` to use the commit message.
-The JSON gives `case`, `commit`, `parent`, `tests`, `command`, `request`,
-`request_by` (`host/model`, or null when the commit message was used), `names`
-(what the tests rely on), and `warnings`. Report each warning. Before a trial,
+The JSON gives `case`, `commit`, `parent`, `tests`, `command`,
+`command_detected` (true when seatrial chose the command; check it, or pass
+`--test-command`), `trigger`, `request`, `request_by` (`host/model`, or null when
+the commit message was used), `names` (what the tests rely on),
+`keep_candidates` (setup paths the tests seem to read; add one to `KEEP` in
+`case.py` only when `reference` fails without it), and `warnings`. Report each
+warning. Before a trial,
 check that `REQUEST` in `case.py` names every entry of `names` and does not
 describe the implementation. On exit 2, the commit has no test files, changes
 only tests, or needs `--test-command`.

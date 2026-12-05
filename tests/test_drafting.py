@@ -73,7 +73,7 @@ class DraftTests(ProjectCase, unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             request = case.build(Path(folder) / 'p')
         self.assertTrue(request.startswith('Add sub() to calc'))
-        self.assertTrue(request.endswith('Make this change in the repository. Do not commit.'))
+        self.assertTrue(request.endswith(drafting.BOUNDARY))
 
     def test_the_snapshot_is_the_parent_without_setup_history_or_tests(self):
         self.seed()
@@ -140,10 +140,78 @@ class DraftTests(ProjectCase, unittest.TestCase):
             code = cli.main(['--config', str(self.cfg.file), 'new-case', '--from-commit', 'HEAD', '--no-model', '--json'])
         self.assertEqual(code, cli.EXIT['ok'])
         data = json.loads(out.getvalue())
-        self.assertEqual((data['skill'], data['tests']), ('agent', ['tests/test_calc.py']))
+        # The commit changes one skill, demo, so the case is demo's, and the request invokes it.
+        self.assertEqual((data['skill'], data['trigger'], data['tests']), ('demo', 'explicit', ['tests/test_calc.py']))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(['--config', str(self.cfg.file), 'new-case', '--skill', 'demo', '--id', 'demo-001', '--tests', 'tests/test_calc.py'])
 
+
+    def test_without_skill_a_draft_takes_the_changed_skill_or_asks_for_one(self):
+        self.seed()
+        self.assertEqual(drafting.pick_skill(self.cfg, 'HEAD'), 'demo')
+        self.commit({'calc.py': CALC_SUB + '\n# More.\n', 'tests/test_calc.py': TEST + '\n'}, 'fix: calc')
+        with self.assertRaisesRegex(ValueError, r'--skill \(demo, other\), or --skill agent'):
+            drafting.draft(self.cfg, 'HEAD')
+        drafted = drafting.draft(self.cfg, 'HEAD', 'demo')
+        case = cases.discover()[drafted['case']]
+        self.assertEqual((case.skill, case.trigger, case.effort), ('demo', 'explicit', 'low'))
+        text = Path(drafted['written'][0]).read_text()
+        self.assertIn('measures the skill, not whether the agent finds it', text)
+
+    def test_the_test_command_follows_the_projects_unittest_discover(self):
+        self.seed()
+        self.commit({'Makefile': 'test:\n\tPYTHONPATH=src python3 -m unittest discover -s tests -v\n'}, 'chore: make')
+        self.assertEqual(drafting.test_command(self.root, 'HEAD', ['tests/test_calc.py', 'tests/unit/test_b.py']),
+                         'PYTHONPATH=src python3 -m unittest discover -s tests -p test_calc.py && '
+                         'PYTHONPATH=src python3 -m unittest discover -s tests -p test_b.py')
+        # A test outside the start folder cannot run through it: per file, as before.
+        self.assertEqual(drafting.test_command(self.root, 'HEAD', ['other/test_c.py']),
+                         'python3 -m unittest other/test_c.py')
+        self.commit({'package.json': '{"scripts": {"test": "vitest run"}}'}, 'chore: npm')
+        self.assertEqual(drafting.test_command(self.root, 'HEAD', ['web/app.test.ts']), 'npm test --silent')
+
+    def test_the_names_are_only_what_the_tests_import(self):
+        self.commit({'calc.py': CALC}, 'feat: calc')
+        test = TEST.replace('from calc import sub', 'import calc\nfrom calc import sub')
+        sha = self.commit({'calc.py': CALC_SUB + '\nSCALE_FACTOR = 3\n_helper_value = 4\n',
+                           'tests/test_calc.py': test + '\nSCALE_FACTOR = calc.SCALE_FACTOR\n_helper_value = 4\n'},
+                          MESSAGE)
+        parent = git(self.root, 'rev-parse', 'HEAD^')
+        diff = brief.source_diff(self.root, parent, sha, ['calc.py'])
+        self.assertEqual(brief.interface_names(self.root, parent, sha, ['tests/test_calc.py'], diff),
+                         ['sub', 'SCALE_FACTOR'])
+        self.assertEqual(brief.imported('import a.b as c\nfrom d import e\nc.f()\ne.g\nx.h'),
+                         {'a', 'b', 'c', 'd', 'e', 'f', 'g'} - {'c'})
+
+    def test_check_case_warns_when_the_request_names_what_only_the_change_has(self):
+        self.commit({'calc.py': CALC}, 'feat: calc')
+        self.commit({'calc.py': CALC_SUB + '\n\ndef _check_operands(a, b):\n    return True\n',
+                     'tests/test_calc.py': TEST}, MESSAGE)
+        drafted = drafting.draft(self.cfg, 'HEAD', 'agent')
+        self.assertEqual(drafting.request_leaks(drafted['commit'], drafted['tests'], 'Add sub; call _check_operands.'),
+                         ['_check_operands'])
+        path = Path(drafted['written'][1])
+        path.write_text(path.read_text().replace(drafting.BOUNDARY, 'Use _check_operands. ' + drafting.BOUNDARY))
+        result = casecheck.check(cases.discover()[drafted['case']])
+        warned = [c['detail'] for c in result['checks'] if c['check'] == 'build' and c['level'] == 'warn']
+        self.assertTrue(warned and '_check_operands' in warned[0], result)
+
+    def test_a_draft_names_setup_paths_the_tests_read_and_keep_carries_them(self):
+        self.commit({'calc.py': CALC, 'skills/demo/SKILL.md': '---\nname: demo\ndescription: Demo.\n---\nBody.\n'},
+                    'feat: calc')
+        reads = TEST + ("\n\nclass SkillTests(unittest.TestCase):\n    def test_skill(self):\n"
+                        "        self.assertTrue(open('skills/demo/SKILL.md').read())\n")
+        self.commit({'calc.py': CALC_SUB, 'tests/test_calc.py': reads}, MESSAGE)
+        drafted = drafting.draft(self.cfg, 'HEAD', 'agent')
+        self.assertEqual(drafted['keep_candidates'], ['skills/demo/SKILL.md'])
+        self.assertTrue(any('KEEP in case.py' in w for w in drafted['warnings']))
+        case_py = Path(drafted['written'][1])
+        levels = {c['check']: c['level'] for c in casecheck.check(cases.discover()[drafted['case']])['checks']}
+        self.assertEqual((levels['untouched'], levels['reference']), ('warn', 'fail'))  # Unverified: SKILL.md is gone.
+        case_py.write_text(case_py.read_text().replace('KEEP = []', "KEEP = ['skills/demo']"))
+        result = casecheck.check(cases.discover()[drafted['case']])
+        levels = {c['check']: c['level'] for c in result['checks']}
+        self.assertEqual((levels['untouched'], levels['reference']), ('ok', 'ok'), result)
 
     def test_the_names_are_what_the_tests_use_that_the_change_adds(self):
         sha = self.seed()

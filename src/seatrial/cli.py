@@ -225,7 +225,8 @@ def build_parser():
                         help=f'Check the locked cases are unchanged; exit {EXIT["config"]} when one changed or is gone')
     add_json(prereg)
     new = commands.add_parser('new-case', help='Create a case skeleton, or draft a case from a real commit')
-    new.add_argument('--skill', help='Skill folder of the case; with --from-commit, default: agent')
+    new.add_argument('--skill', help='Skill folder of the case. With --from-commit: the skill the commit changes, '
+                                     'or agent in a project without skills; required otherwise')
     new.add_argument('--id')
     new.add_argument('--summary')
     new.add_argument('--from-commit', metavar='REV',
@@ -240,8 +241,8 @@ def build_parser():
     new.add_argument('--no-model', action='store_true',
                      help='With --from-commit: use the commit message as the request; no model call')
     new.add_argument('--test-command', metavar='CMD',
-                     help='With --from-commit: the shell command that runs the tests (default: detected for '
-                          'Python and Go)')
+                     help='With --from-commit: the shell command that runs the tests (default: detected from '
+                          'the Makefile, pyproject, tox, or package.json, else per file for Python and Go)')
     add_json(new)
     single = commands.add_parser('run', help='Run cases against one skill revision')
     single.add_argument('--rev', default=WORKTREE,
@@ -559,13 +560,17 @@ def new_case_from_commit(parser, args, cfg):
     if host is not None and not args.json:
         print(ui.info(f'{host} is writing the request from the commit...'), file=sys.stderr, flush=True)
     try:
-        drafted = drafting.draft(cfg, args.from_commit, args.skill or setup.SMOKE_GROUP, args.id,
-                                 args.test_command, args.tests or None, host)
+        drafted = drafting.draft(cfg, args.from_commit, args.skill, args.id, args.test_command, args.tests or None,
+                                 host)
     except ValueError as error:
         parser.error(str(error))
     folder = setup.relative(Path(drafted['written'][0]).parent, cfg.root)
     lines = [ui.ok(f'drafted {folder} from {drafted["commit"][:12]}'),
-             ui.info(f'graded by {drafted["command"]}'),
+             ui.info(f'graded by {drafted["command"]}' + (' (detected; override with --test-command)'
+                                                          if drafted['command_detected'] else '')),
+             ui.info(f'skill {drafted["skill"]}, trigger {drafted["trigger"]}' +
+                     (': the agent decides which skills to load, so this measures discovery as much as a skill'
+                      if drafted['trigger'] == 'auto' else '')),
              ui.info(f'request written by {drafted["request_by"]}' if drafted['request_by'] else
                      'request: the commit message'),
              *(ui.warn(w) for w in drafted['warnings'])]

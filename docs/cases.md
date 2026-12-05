@@ -432,8 +432,8 @@ A fixture is a small, made-up project. To grade a setup on your own code, draft
 a case from a commit that added or changed tests:
 
 ```sh
-seatrial new-case --from-commit 3f2c1ab
-seatrial check-case --case agent-add-retry-limit-001
+seatrial new-case --from-commit 3f2c1ab --skill retries
+seatrial check-case --case retries-add-retry-limit-001
 ```
 
 The drafted case works as follows:
@@ -457,18 +457,36 @@ leaves them out, and only that arm gets them. It also leaves out the cases, the
 run state, and `seatrial.toml`. A trial then gets its setup only from its arm, so
 `compare` measures the setup and not the copy that the commit's parent carried.
 
+Some code under test reads setup files, such as a plugin whose tests load its own
+`SKILL.md`. The draft warns when the tests or the changed code name a path the
+snapshot leaves out. List such paths in `KEEP` in `case.py`; `build()` and
+`solve()` then carry them. Every arm, the one without the setup too, sees a kept
+path, so keep only what the code needs, and not the skill text you measure.
+
+The request ends with a boundary on Git state: change the working tree only, with
+no commit, stash, reset, or checkout. Without it, agents stash or reset to look at
+the parent, and the case's `preserved` check fails for a reason the setup did not
+cause.
+
 | Flag | Default |
 |---|---|
-| `--skill S` | `agent`, the group for cases that grade the whole setup |
+| `--skill S` | the one skill the commit changes; `agent`, the group for cases that grade the whole setup, in a project without skills. Otherwise the command asks for it |
 | `--id NAME-001` | the group and the first words of the commit subject |
 | `--tests PATH` | every test file that the commit added or changed; repeatable |
 | `--draft-host HOST` | the first host in `[cases] hosts`, on its configured model |
 | `--no-model` | off; when set, the request is the commit message and the names, with no model call |
-| `--test-command CMD` | `python3 -m pytest -q FILES` when the repository configures pytest, else `python3 -m unittest FILES`, with `PYTHONPATH=src` for a `src/` layout; `go test` for Go |
+| `--test-command CMD` | the project's own `unittest discover` line from its `Makefile`, `pyproject.toml`, `tox.ini`, or `setup.cfg`, narrowed to the files with `-p`; else `python3 -m pytest -q FILES` when the repository configures pytest, else `python3 -m unittest FILES`, with `PYTHONPATH=src` for a `src/` layout; `go test` for Go; `npm test --silent` when `package.json` has a test script. The output says when the command was detected |
 
 The command refuses a commit that changes no test file, a commit that changes
 only tests or setup files, and a root commit. For any other language, pass
 `--test-command`.
+
+The case's trigger follows its group. A case of a real skill sets `trigger =
+"explicit"`: the request invokes the skill, so the case measures what the skill
+does once it runs. A case of `agent` sets `trigger = "auto"`: the agent decides
+which skills to load, so the case measures discovery as much as any skill.
+`case.toml` says so above the line. The draft also sets `effort = "low"`, the
+effort of every trial unless `--effort` or `[run] effort` overrides it.
 
 ### The request
 
@@ -480,8 +498,10 @@ output the tests rely on, and not how to implement it. Two guards keep the
 answer out of the request:
 
 - Names. seatrial lists the identifiers and flags that the tests use, that the
-  change adds, and that the parent lacks. The host must name them; a request that
-  leaves one out gets a warning, since a correct change could then fail.
+  change adds, and that the parent lacks. From a Python test, only names it
+  imports, or reads on an imported module, count; a helper or constant it reaches
+  another way is an internal. The host must name them; a request that leaves one
+  out gets a warning, since a correct change could then fail.
 - Leak check. A request that quotes a changed line of code of 30 or more
   characters, or names a hidden test file, is refused. Lines of documentation
   files, such as the README, the changelog, and `docs/`, are not checked: they
@@ -500,9 +520,13 @@ Before you run a trial, read the case:
   `PATH`. Install the project's dependencies first, in CI before `seatrial`, or
   point the command at the project's interpreter, such as `.venv/bin/python`.
 
-`check-case` shows both problems: `untouched` fails when the tests already pass on
+`check-case` shows these problems: `untouched` fails when the tests already pass on
 the parent, and `reference` fails when they cannot pass on the commit, for
-example after an import error.
+example after an import error. When `reference` fails, a failing `untouched` only
+warns as unverified: the tests may fail for that same reason, not for the missing
+change. `build` warns when `REQUEST` names code that the commit adds and the tests
+do not import, such as a private helper: the request may say how to build the
+change.
 
 The case reads the commit from your repository's history in every trial, so
 check out the full history in CI (`fetch-depth: 0` in `actions/checkout`).
@@ -527,10 +551,14 @@ Import from `seatrial.checks`:
 | `report_matches(evidence, pattern)` | Search the final message |
 | `run`, `clone` | Run the project's checks in a copy, so grading never changes the candidate |
 | `line_counts(project, base)` | Lines added and removed since the base commit |
-| `repo_snapshot(project, rev)` | Build the project as this repository at `rev`, in one new commit, without the setup the arms mount |
+| `repo_snapshot(project, rev, keep=())` | Build the project as this repository at `rev`, in one new commit, without the setup the arms mount, less the paths in `keep` |
 | `commit_tests(project, commit, tests, command)` | Run `command` in a copy of the project with `tests` as they are at `commit` |
-| `apply_commit(project, commit)` | Apply a commit's change to a snapshot of its parent, for `solve()` |
+| `apply_commit(project, commit, keep=())` | Apply a commit's change to a snapshot of its parent, for `solve()` |
 | `git_preserved(evidence)` | No Git or plugin change; any source file may change |
+
+Cases drafted by seatrial 0.7.2 and later import the last four from
+`seatrial.snapshot`, which adds `keep`; earlier drafts keep importing them from
+`seatrial.checks`, so their grader hash, and their trend series, stay the same.
 
 Put project-specific helpers in a folder named in `[cases] python_path`, and list
 the files in `[cases] identity_files`.

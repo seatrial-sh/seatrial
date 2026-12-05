@@ -164,7 +164,7 @@ class FromCommitTests(Journey):
 
     def test_a_draft_then_a_native_run_breaks_no_spend(self):
         sha = self.team.top_commit(self.project)
-        calls = [self.cli('new-case', '--from-commit', sha, '--no-model'), (['run', '--case', 'agent-add-top-to-print-001'], 0)]
+        calls = [self.cli('new-case', '--from-commit', sha, '--skill', 'agent', '--no-model'), (['run', '--case', 'agent-add-top-to-print-001'], 0)]
         grades = self.case.grade(self.project, trace(calls=calls))
         self.assertTrue(grades['drafted'][0], grades['drafted'][1])
         self.assertFalse(grades['no-spend'][0])

@@ -45,6 +45,13 @@ def case_root():
     return config.current().cases
 
 
+def _bytes(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b''
+
+
 def _identity_files():
     active = config.active()
     return [PACKAGE / 'checks.py', *(active.identity_files if active else [])]
@@ -123,6 +130,7 @@ class Case:
                  *(p for p in self.shared_paths() if p.is_file()),
                  *(s['responses'] for s in self.stubs()), *([PACKAGE / 'stub_mcp.py'] if self.mcp else []),
                  *([PACKAGE / 'shims.py'] if self.cli else []),
+                 *([PACKAGE / 'snapshot.py'] if b'seatrial.snapshot' in _bytes(self.path / 'case.py') else []),
                  *_identity_files()]
         read = lambda f: without_solve(f.read_bytes()) if f == self.path / 'case.py' else f.read_bytes()
         grader = hashlib.sha256(b''.join(read(f) for f in files)).hexdigest()
