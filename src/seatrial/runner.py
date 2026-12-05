@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 
-from seatrial import arm_mcp, arms as named, checks, config, report, shims, stub_mcp
+from seatrial import __version__, arm_mcp, arms as named, checks, config, report, shims, stub_mcp
 from seatrial.ports import Trial, git_environment, validate_evidence
 from seatrial.process import launch
 from seatrial.workspace import (NONE, arm_files, check_revision, delta, manifest, mount, mount_files, new_run_directory,
@@ -377,7 +377,8 @@ def execute(cases, hosts, revisions, options, on_record=None, setups=None):
                'timeout': options['timeout'] or defaults()['timeout'], 'timeout_override': options['timeout'],
                'budget_usd': options['budget_usd'], 'trigger': options.get('trigger'), 'lock': threading.Lock()}
     cfg = config.current()
-    started = {'created_at': work.name, 'project': context_name(), 'root': str(cfg.root), 'arms': arms,
+    started = {'created_at': work.name, 'seatrial_version': __version__, 'project': context_name(),
+               'root': str(cfg.root), 'arms': arms,
                'setups': setups, 'revisions': identities, 'skill_trees': trees, 'hosts': hosts, 'cli_versions': versions,
                'models': run_models, 'effort_override': options['effort'],
                'trigger_override': options.get('trigger'),

@@ -197,7 +197,7 @@ keeps them too: with `--fail-on-regression`, a noisy `regressed` case exits 4.
 `seatrial trend --json` prints a list of rows, oldest first within each series
 of case, host, and arm. Each row summarizes one arm of one finished run: the
 identity fields (`setup`, `skill_tree`, `grader_sha256`, `fixture_sha256`, `model`, `cli_version`,
-`revision`), `arm` and `arm_name`, the counts (`trials`, `valid`, `primary_passes`, `primary_ci`,
+`revision`), `seatrial_version` (the seatrial that graded it; `null` before 0.7.2), `arm` and `arm_name`, the counts (`trials`, `valid`, `primary_passes`, `primary_ci`,
 `all_pass`), `cost_usd_median`, `verdict`, `label` (`a/a` for a noise-floor
 run, whose verdict measures noise, not a change), and `run_dir`. `changes` lists each
 identity field that differs from the previous row of the series as
@@ -258,7 +258,8 @@ branch). The first state that holds wins:
 | `no_cases` | No case besides the smoke case | `seatrial new-case --from-commit HEAD --no-model --json`, with `--skill NAME` when the project has one skill |
 | `no_baseline` | Arms `current` and `no-setup` exist, and no run graded them | the baseline compare with `--dry-run` |
 | `change_to_check` | The branch changed the agent setup against its base | `seatrial check --base REF --dry-run --json` |
-| `stale_baseline` | The setup changed since the newest baseline run | the baseline compare with `--dry-run` |
+| `no_baseline` | No baseline arms, and no run graded a setup against `NONE` | `seatrial init --arms --json`: adds the two arms to `seatrial.toml` and gives the baseline compare in `baseline_command`; no model calls |
+| `stale_baseline` | The setup, or the seatrial version (`baseline_changes` says which), changed since the newest baseline run | the baseline compare with `--dry-run`, or `seatrial init --arms --json` without the arms |
 | `up_to_date` | Nothing to run | `null` |
 
 A `next_command` that spends quota is always a dry run: show its plan and

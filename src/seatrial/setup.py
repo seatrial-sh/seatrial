@@ -176,6 +176,32 @@ def init(root, skills=None, layout=None, namespace=None, cases='evals/cases', ho
             'example_case': example_case, 'written': written}
 
 
+def add_arms(cfg=None):
+    """Add the baseline arms to an existing seatrial.toml, leaving the rest of the file as it is.
+
+    For a project set up before init wrote arms: arm current mounts the setup the inventory finds,
+    as init would; arm no-setup mounts none. Return {config, arms, files, mcp, note, written}."""
+    cfg = cfg or config.current()
+    present = [name for name in BASELINE if name in cfg.arms]
+    if present:
+        raise config.ConfigError(f'{cfg.file} already has arm {", ".join(present)}; edit it there, or run init '
+                                 'with --force to write the file again')
+    existing = case_index.discover(cfg.cases)
+    found = inventory.snapshot(cfg, every_host=True)
+    current, notes = current_arm(cfg, found, fixture_files(existing.values(), found['instructions'] + found['docs'],
+                                                           False))
+    from seatrial import check
+    text = cfg.file.read_text(encoding='utf-8')
+    text = text + ('' if text.endswith('\n') else '\n') + arms_text(current, found, check.looks(cfg.limits['max_n']))
+    config.from_dict(tomllib.loads(text), cfg.root, cfg.file)  # Refuse to write a file that would not load.
+    cfg.file.write_text(text, encoding='utf-8')
+    cfg = config.activate(config.load(cfg.file))
+    notes.append(head_problem(cfg, current.get('files')) or uncommitted_note(cfg, current))
+    return {'config': str(cfg.file), 'arms': list(BASELINE), 'files': current.get('files') or [],
+            'mcp': current.get('mcp'), 'skills': current.get('skills', True), 'inventory': found,
+            'note': '; '.join(filter(None, notes)) or None, 'written': [str(cfg.file)]}
+
+
 def ask_common(cases, hosts, example, available):
     """The init questions every project gets: case folder, hosts, and the example case."""
     cases = ui.ask('Folder for eval cases', cases)

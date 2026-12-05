@@ -5,7 +5,7 @@ import shlex
 import unittest
 from unittest import mock
 
-from seatrial import cli, config, history, status
+from seatrial import __version__, cli, config, history, status
 from seatrial.checks import git
 from tests.test_runner import FakeProject
 
@@ -32,11 +32,11 @@ class StatusTests(FakeProject, unittest.TestCase):
             handle.write('\n[arms.no-setup]\nrevision = "NONE"\n\n[arms.current]\nrevision = "HEAD"\n')
         git(self.root, 'commit', '--quiet', '-am', 'test: add the baseline arms')
 
-    def graded(self, commit):
+    def graded(self, commit, version=__version__):
         history.append([{'schema': history.SCHEMA, 'date': '2026-12-01T00:00:00+00:00', 'root': str(self.cfg.root),
                          'run_dir': 'r1', 'case_id': 'demo-001', 'host': 'fake', 'arm': 'current',
                          'arm_name': 'current', 'revision': {'name': 'HEAD', 'sha': commit}, 'label': 'a/b',
-                         'valid': 5, 'primary_passes': 4, 'all_pass': 4}])
+                         'valid': 5, 'primary_passes': 4, 'all_pass': 4, 'seatrial_version': version}])
 
     def test_without_a_configuration_the_next_step_is_init(self):
         with mock.patch.object(config, 'active', return_value=None), mock.patch.object(config, 'find', return_value=None):
@@ -64,12 +64,47 @@ class StatusTests(FakeProject, unittest.TestCase):
         self.assertEqual((data['ok'], data['state'], data['next_command']), (False, None, 'seatrial doctor --json'))
         self.assertIn('seatrial.toml cannot be read', data['error'])
 
-    def test_nothing_changed_is_up_to_date(self):
+    def test_without_arms_or_a_graded_run_the_next_step_adds_the_arms(self):
         ok, data = self.status()
         self.assertTrue(ok, data)
-        self.assertEqual((data['state'], data['next_command']), ('up_to_date', None))
+        self.assertEqual((data['state'], data['next_command']), ('no_baseline', 'seatrial init --arms --json'))
         self.assertEqual(data['cases'], ['demo-001', 'demo-002'])
         self.assertEqual(data['change']['base_ref'], 'main')
+
+    def test_a_setup_against_none_counts_as_the_baseline_without_arms(self):
+        sha = git(self.root, 'rev-parse', 'HEAD')
+        row = {'schema': history.SCHEMA, 'date': '2026-12-01T00:00:00+00:00', 'root': str(self.cfg.root),
+               'run_dir': 'r2', 'case_id': 'demo-001', 'host': 'fake', 'label': None, 'seatrial_version': __version__,
+               'valid': 5, 'primary_passes': 4, 'all_pass': 4}
+        history.append([row | {'arm': 'base', 'revision': {'name': 'NONE'}},
+                        row | {'arm': 'head', 'revision': {'name': 'WORKTREE', 'sha': sha}}])
+        ok, data = self.status()
+        self.assertEqual((data['state'], data['next_command']), ('up_to_date', None))
+        self.assertEqual(data['baseline']['run_dir'], 'r2')
+
+    def test_a_baseline_from_another_seatrial_version_is_stale(self):
+        self.baseline_arms()
+        self.graded(git(self.root, 'rev-parse', 'HEAD'), version=None)
+        ok, data = self.status()
+        self.assertEqual(data['state'], 'stale_baseline')
+        self.assertEqual(data['baseline_changes'], [f'seatrial a version before 0.7.2 -> {__version__}'])
+        self.assertTrue(data['next_command'].startswith('seatrial compare --base no-setup --head current'))
+
+    def test_init_arms_adds_the_baseline_arms_and_keeps_the_file(self):
+        before = self.cfg.file.read_text()
+        ok, out = self.cli('init', '--arms', '--json')
+        self.assertTrue(ok, out)
+        data = json.loads(out)
+        text = self.cfg.file.read_text()
+        self.assertTrue(text.startswith(before))
+        self.assertIn('[arms.no-setup]', text)
+        self.assertIn('[arms.current]', text)
+        self.assertTrue(data['baseline_command'].startswith('seatrial compare --base no-setup --head current'))
+        self.assertTrue(data['baseline_command'].endswith('--dry-run'))
+        config.deactivate()
+        ok, out = self.cli('init', '--arms', '--json')
+        self.assertFalse(ok)
+        self.assertIn('already has arm', out)
 
     def test_a_skill_change_on_a_branch_is_a_change_to_check(self):
         git(self.root, 'checkout', '--quiet', '-b', 'feat/change')

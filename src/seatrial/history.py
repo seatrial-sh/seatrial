@@ -71,6 +71,7 @@ def rows(summary, records, work, command, date=None):
                     'primary_passes': s['assertion_passes'][primary], 'primary_ci': s['primary_ci'],
                     'assertion_passes': s['assertion_passes'], 'all_pass': s['all_pass'],
                     'cost_usd_total': s.get('cost_usd_total'), 'cost_usd_median': s.get('cost_usd_median'),
+                    'seatrial_version': summary.get('seatrial_version'),  # None for runs before 0.7.2.
                     'label': summary.get('label'),  # 'a/a' marks a noise-floor run: its verdict measures noise.
                     'verdict': verdict if arm == head else None})  # The verdict judges head against base.
     return found

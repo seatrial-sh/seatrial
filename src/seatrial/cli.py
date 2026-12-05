@@ -157,6 +157,9 @@ def build_parser():
     init.add_argument('--example', metavar='NAME',
                       help=f"Copy an example project into this folder instead: {', '.join(setup.example_names())}")
     init.add_argument('--force', action='store_true', help='Replace an existing seatrial.toml')
+    init.add_argument('--arms', action='store_true',
+                      help='Add the baseline arms (current and no-setup) to an existing seatrial.toml and print the '
+                           'compare that grades them; changes nothing else and runs no trials')
     init.add_argument('--yes', '-y', action='store_true', help='Accept detected values; never prompt')
     baseline = init.add_mutually_exclusive_group()
     baseline.add_argument('--baseline', action='store_true',
@@ -1325,6 +1328,8 @@ def command_schema(parser, args):
                          'futility': 'the remaining trials could not reach a significant result',
                          'max_n': 'the last look was reached'},
         'summary_fields': {
+            'seatrial_version': 'str: the seatrial that ran it; absent in runs before 0.7.2. status reports '
+                                'stale_baseline when the newest baseline run has another',
             'invocation': '{command: "run"|"compare"|"check", base_ref?, hosts?, flags?, sequential?}: how the '
                           'run started, so headline.next_command can repeat it; absent in older runs',
             'arms': '[str]: the arm keys, base first and head second in a compare; ["run"] or [<name>] for a run',
@@ -1600,10 +1605,40 @@ def command_status(parser, args):
     return EXIT['ok'] if found['ok'] else EXIT['config']
 
 
+def init_arms(parser, args):
+    others = [flag for flag, on in (('--force', args.force), ('--baseline', args.baseline), ('--skills', args.skills),
+                                    ('--example', args.example), ('--max-cost-usd', args.max_cost_usd is not None))
+              if on]
+    if others:
+        parser.error(f'--arms adds two arms to the existing file; it takes no {", ".join(others)}')
+    try:
+        # init reads no configuration of its own: load the one it changes, from --config or this folder up.
+        found = args.config or config.find()
+        if found is None or not Path(found).is_file():
+            raise config.ConfigError(f'no {config.FILENAME} found here or above; run `seatrial init` first')
+        cfg = config.activate(config.load(found))
+        result = setup.add_arms(cfg)
+        own = status._own_cases(case_index.discover())
+    except (config.ConfigError, ValueError) as error:
+        return report_error(str(error), 'config')
+    looks = check.looks(runner.limits()['max_n'])
+    result['baseline_command'] = setup.baseline_command(looks, own) + ' --dry-run'
+    lines = [ui.ok(f'added arms {" and ".join(setup.BASELINE)} to {result["config"]}'),
+             ui.info('arm current mounts ' + (', '.join(result['files']) or 'no files') +
+                     (f', MCP {result["mcp"]}' if result['mcp'] else '') +
+                     ('' if result['skills'] is not False else ', and no skills')),
+             *([ui.warn(result['note'])] if result['note'] else []),
+             ui.info(f'grade the baseline; this dry run shows the plan: {result["baseline_command"]}')]
+    emit(args, result, '\n'.join(lines))
+    return EXIT['ok']
+
+
 def command_init(parser, args):
     root = (args.config.parent if args.config else Path.cwd())
     if args.example:
         return init_example(parser, args, root)
+    if args.arms:
+        return init_arms(parser, args)
     if args.json and args.baseline:
         parser.error('--baseline runs trials and prints their report; with --json, run init, then the compare '
                      'in baseline.command')
