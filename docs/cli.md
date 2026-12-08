@@ -18,7 +18,7 @@ runs. `seatrial COMMAND --help` lists every option, and
 
 | Command | Does |
 |---|---|
-| `init` | Take stock of the agent setup, write `seatrial.toml` with arms `current` and `no-setup` and a runnable example case, and offer to grade the baseline (asks first; `--baseline` runs it, `--no-baseline` skips it); `--example NAME` copies an [example project](https://github.com/seatrial-sh/seatrial/tree/main/examples) instead |
+| `init` | Take stock of the agent setup, write `seatrial.toml` with arms `current` and `no-setup` and a runnable example case, and offer to grade the baseline (asks first; `--baseline` runs it, `--no-baseline` skips it); `--example NAME` copies an [example project](https://github.com/seatrial-sh/seatrial/tree/main/examples) instead; `--arms` adds the two baseline arms to an existing `seatrial.toml`, changing nothing else, and prints the compare that grades them |
 | `doctor` | Check the environment; exits 3 when a check fails |
 | `status` | Say where the project is (`no_config`, `no_cases`, `no_baseline`, `change_to_check`, `stale_baseline`, or `up_to_date`) and the command to run next; no model calls |
 | `list` | List cases; accepts selectors |

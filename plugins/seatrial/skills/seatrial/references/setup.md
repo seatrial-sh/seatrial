@@ -34,7 +34,11 @@ From `init --json`, read `baseline`:
 
 From `seatrial status --json` with `state` `no_baseline` or `stale_baseline`,
 `next_command` is the baseline with `--dry-run`. Run it with `--json` added,
-then report `count` and `per_model` and ask, as above.
+then report `count` and `per_model` and ask, as above. When `next_command` is
+`seatrial init --arms --json`, the project has no baseline arms. Run it: it
+adds them to `seatrial.toml` and makes no model calls. Then treat its
+`baseline_command` as the dry run above. When `next_command` is `null`, relay
+`next`: one of the two arms must be added by hand.
 
 After the user agrees, run the same command without `--dry-run`, with `--json`,
 plus `--max-cost-usd USD` when the user named a cost cap. Then read
