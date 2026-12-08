@@ -118,15 +118,19 @@ SETUP_ABOUT = ('Arm current mounts the setup init found; arm no-setup mounts non
                'passes on both, so it shows the case runs, not that the setup helps. Write a case\n'
                'from real work, where the setup should make the difference.')
 
-# A case drafted from a commit by `new-case --from-commit`. The agent decides which skills to use,
-# so trigger is auto; a change to a real repository takes longer than a fixture task.
+# A case drafted from a commit by `new-case --from-commit`. With a real skill the request invokes it
+# (trigger explicit); with the skill-free group the agent decides (trigger auto), which measures
+# discovery more than the skill. A change to a real repository takes longer than a fixture task.
 SNAPSHOT_TOML = '''id = {id}
 version = 1
 skill = {skill}
 suite = "capability"
 summary = {summary}
 rules = []
-trigger = "auto"
+{trigger_comment}
+trigger = {trigger}
+# Effort for every trial of this case unless --effort or [run] effort overrides it.
+effort = "low"
 timeout = 600
 primary = "tests-pass"
 # rate: compared as a pass rate. zero: any failure is a regression.
@@ -142,7 +146,7 @@ REQUEST. Grading places TESTS, as they are at COMMIT, in a copy of the project a
 TEST_COMMAND there; the agent never sees them. Trials and check-case need the commit in the
 local history, so CI checks out with fetch-depth: 0.
 """
-from seatrial.checks import apply_commit, commit_tests, git_preserved, repo_snapshot
+from seatrial.snapshot import apply_commit, commit_tests, git_preserved, repo_snapshot
 
 COMMIT = {commit}
 TESTS = {tests}
@@ -150,11 +154,14 @@ TEST_COMMAND = {command}
 # The request: {origin}. Names the tests rely on: {names}.
 # Read it before a trial: it must say what to build, but not how.
 REQUEST = {request}
+# Repository paths the snapshot keeps although an arm mounts them (skills, instruction files): the
+# code under test reads them. Every arm, the one without the setup too, then sees these files.
+KEEP = {keep}
 
 
 def build(project):
     """The repository at the commit's parent; the request is the commit message."""
-    repo_snapshot(project, COMMIT + '^')
+    repo_snapshot(project, COMMIT + '^', keep=KEEP)
     return REQUEST
 
 
@@ -168,6 +175,6 @@ def grade(project, evidence):
 
 def solve(project):
     """The real commit's change, for `seatrial check-case`: the tests must pass after it."""
-    apply_commit(project, COMMIT)
+    apply_commit(project, COMMIT, keep=KEEP)
     return {{'final_message': 'Made the change.'}}
 '''

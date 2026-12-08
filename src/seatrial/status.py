@@ -88,9 +88,13 @@ def read(cfg=None):
     own = _own_cases(found)
     info = {'config': str(cfg.file), 'cases': own}
     if not own:
+        skills = setup.skill_names(cfg)
+        named = f' --skill {skills[0]}' if len(skills) == 1 else ''
+        which = (' Name the skill it measures with --skill: one of ' + ', '.join(skills[:8]) + '.'
+                 if len(skills) > 1 else '')
         return _result('no_cases', 'Write a case from real work, where the setup should make the difference: '
-                       'draft one from a commit that added tests. No model calls.',
-                       'seatrial new-case --from-commit HEAD --no-model --json', **info)
+                       'draft one from a commit that added tests. No model calls.' + which,
+                       f'seatrial new-case --from-commit HEAD{named} --no-model --json', **info)
     has_arms = all(name in cfg.arms for name in setup.BASELINE)
     baseline = _baseline_runs(cfg) if has_arms else None
     info['baseline'] = baseline

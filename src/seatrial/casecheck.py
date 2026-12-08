@@ -2,10 +2,14 @@
 
 `seatrial check-case` runs these checks for each selected case, in a temporary folder:
 
-  build      case.py loads and build() returns a request that is not the template's TODO.
+  build      case.py loads and build() returns a request that is not the template's TODO. For a case
+             drafted from a commit, a request that names code the commit adds and the tests do not
+             import warns: it may say how to build the change.
   contract   grade() on the untouched project returns every assertion in case.toml without raising.
   untouched  the primary assertion fails on the untouched project, so the case leaves the agent work to do;
-             a `zero` primary that passes untouched, such as "keeps the files", only warns.
+             a `zero` primary that passes untouched, such as "keeps the files", only warns. When the
+             reference fails too, an untouched failure is unverified and warns: the primary may fail for
+             another reason, such as a test that cannot import.
   report     the primary still fails on the untouched project when the evidence carries the final message
              solve() returns; a primary that passes reads the agent's report, not its effects, and warns.
   reference  every assertion passes after solve(project), on a fresh build; a case without solve()
@@ -177,6 +181,19 @@ def _todo(result):
     return _pair(result) and str(result[1]).lstrip().startswith(TODO)
 
 
+def _leaks(case, request):
+    """For a case drafted from a commit: code names the request gives away (see drafting.request_leaks)."""
+    module = case.load()
+    commit, tests = getattr(module, 'COMMIT', None), getattr(module, 'TESTS', None)
+    if not isinstance(commit, str) or not isinstance(tests, list):
+        return []
+    from seatrial import drafting
+    try:
+        return drafting.request_leaks(commit, tests, request)
+    except Exception:  # Outside the repository, or the commit is not fetched: the reference check says so.
+        return []
+
+
 def check(case, setups=()):
     """Run the checks on one case. Returns {"case", "ok", "checks": [{check, level, detail}]}.
 
@@ -188,6 +205,13 @@ def check(case, setups=()):
         results.append({'check': name, 'level': level, 'detail': detail})
 
     def done():
+        # A primary that fails untouched shows work left to do only if it can pass: when the reference fails
+        # too, it may fail for another reason, such as a test that cannot import or find a file.
+        if any(r['check'] == 'reference' and r['level'] == 'fail' for r in results):
+            for r in results:
+                if r['check'] == 'untouched' and r['level'] == 'ok':
+                    r.update(level='warn', detail=f"unverified: {r['detail']}, but the reference fails too, so "
+                                                  'it may fail for another reason than the missing change')
         return {'case': case.id, 'skill': case.skill, 'primary': case.primary,
                 'ok': not any(r['level'] == 'fail' for r in results), 'checks': results}
 
@@ -211,6 +235,10 @@ def check(case, setups=()):
                                  'write the request the agent receives')
             return done()
         add('build', 'ok', f'request of {len(request.split())} words')
+        leaked = _leaks(case, request)
+        if leaked:
+            add('build', 'warn', f'the request names {", ".join(leaked[:6])}, which the commit adds and the tests do '
+                                 'not import: it may say how to build the change, not what; reword REQUEST')
         project.mkdir(parents=True, exist_ok=True)
         try:
             evidence = _evidence(case, project, servers=servers)
