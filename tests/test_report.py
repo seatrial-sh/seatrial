@@ -708,6 +708,14 @@ class HeadlineTests(unittest.TestCase):
         from seatrial import report as report_
         self.assertIn('non-inferior, underpowered', report_.verdict_text(data['cases']['fell']['hosts']['fake']))
 
+    def test_a_drop_at_the_margin_is_named_when_some_trials_were_invalid(self):
+        # The margin is two of the 10 planned trials, so 9/9 to 8/10 sits on it even with an invalid trial.
+        data = headed(x=comparison(arm(valid=9), arm(behavior=8)))
+        data.update(n=10)
+        data['cases']['x']['assertions'] = ASSERTIONS
+        self.assertEqual(data['cases']['x']['hosts']['fake']['decision']['verdict'], 'non-inferior')
+        self.assertIn('Still, `behavior` fell from 9/9 to 8/10 in case x', self.lines(data)[0])
+
     def test_a_run_that_needs_more_than_max_n_says_so_instead_of_a_command(self):
         from seatrial import headline
         data = headed(x=comparison(arm(), arm(behavior=8)))
@@ -842,6 +850,12 @@ class BadgeTests(unittest.TestCase):
         # 10/10 against 10/10 cannot rule out a 52-point drop, so the badge says the run was small.
         self.assertEqual(self.badge(headed(x=comparison(arm(), arm()))), ('no regression (small run)', '7CF5C8'))
         large = comparison(arm(valid=30, behavior=27), arm(valid=30, behavior=27))
+        self.assertEqual(self.badge(headed(x=large)), ('no regression', '7CF5C8'))
+
+    def test_a_large_run_with_a_small_difference_is_not_a_small_run(self):
+        # 27/30 against 28/30 needs far more trials to size, but the run could catch a 31-point drop.
+        large = comparison(arm(valid=30, behavior=27), arm(valid=30, behavior=28))
+        self.assertNotIn('underpowered', large['interpretation']['qualifiers'])
         self.assertEqual(self.badge(headed(x=large)), ('no regression', '7CF5C8'))
 
     def test_a_regression_wins_over_an_improvement(self):
