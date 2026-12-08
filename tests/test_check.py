@@ -116,7 +116,7 @@ class CheckTests(FakeProject, unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             cli.main(['--no-color', '--config', str(self.cfg.file), 'check', '--dry-run', '--max-cost-usd', '5'])
-        self.assertIn('fake reports no cost, so --max-cost-usd cannot stop their trials', err.getvalue())
+        self.assertIn('fake reports no cost, so --max-cost-usd does not count their trials', err.getvalue())
         with mock.patch.object(cli.history, 'typical_cost', return_value=0.05):  # A host with no cost stays unknown.
             estimate = cli.cost_estimate({'codex:luna': 10, 'claude:haiku': 10}, {'codex': False, 'claude': True})
         self.assertEqual(estimate['unknown'], ['codex:luna'])

@@ -119,7 +119,8 @@ def _absent(top, parent, candidates):
 
 def imported(text):
     """The names a Python test reaches through its imports: what it imports, and the attributes it reads
-    on an imported name (module.function). None when the file does not parse."""
+    on an imported name, through attributes and calls (module.function, pkg.mod.function,
+    Class().method). None when the file does not parse."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -136,13 +137,18 @@ def imported(text):
                 names.add(alias.name)
                 aliases.add(alias.asname or alias.name)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
-            names.add(node.attr)
+        if isinstance(node, ast.Attribute):
+            root = node.value
+            while isinstance(root, (ast.Attribute, ast.Call)):
+                root = root.value if isinstance(root, ast.Attribute) else root.func
+            if isinstance(root, ast.Name) and root.id in aliases:
+                names.add(node.attr)
     return names
 
 
-def interface_names(top, parent, sha, tests, diff):
-    """Identifiers and flags the tests use that the change adds and the parent lacks, in test order.
+def interface_names(top, parent, sha, tests, diff, limit=MAX_NAMES):
+    """Identifiers and flags the tests use that the change adds and the parent lacks, in test order, at
+    most limit of them (None: all).
 
     From a Python test, only the names it imports or reads on an imported module, and flags: a helper
     or constant the test reaches some other way is an internal, and naming it tells the agent how to
@@ -156,7 +162,7 @@ def interface_names(top, parent, sha, tests, diff):
             found = [t for t in found if t.startswith('-') or t in reach]
         tokens.extend(found)
     added = set(TOKEN.findall('\n'.join(added_lines(diff))))
-    return _absent(top, parent, [t for t in dict.fromkeys(tokens) if t in added])[:MAX_NAMES]
+    return _absent(top, parent, [t for t in dict.fromkeys(tokens) if t in added])[:limit]
 
 
 CODE_NAME = re.compile(r'_|\d|[a-z][A-Z]|^-')  # snake_case, camelCase, a digit, or a flag: not a plain word.

@@ -196,7 +196,7 @@ def build_parser():
     verdict.add_argument('--n', type=int, default=None,
                          help=f'Most trials per side (default {check.GUARD_N}, a guard against regressions); '
                               f'--n {check.LOOKS[-1]} claims an improvement, stopping at {check.LOOKS[0]} when the '
-                              'verdict is clear (capped at max_n)')
+                              'verdict is clear (at most max_n)')
     verdict.add_argument('--max-runs', type=int, default=None, help='Refuse plans with more trials')
     verdict.add_argument('--max-cost-usd', type=float, default=None,
                          help='Stop scheduling once host-reported cost reaches this total; trials on a host '
@@ -678,16 +678,17 @@ def resolve_options(parser, args):
     values = {'n': pick(args.n, cfg.defaults['n']), 'jobs': pick(args.jobs, cfg.defaults['jobs']),
               'max_runs': pick(args.max_runs, caps['max_runs']),
               'max_minutes': pick(args.max_minutes, caps['max_minutes'])}
-    checks = [('n', values['n'], caps['max_n']), ('jobs', values['jobs'], caps['max_jobs']),
-              ('max-runs', values['max_runs'], caps['max_runs']),
-              ('max-minutes', values['max_minutes'], caps['max_minutes'])]
+    checks = [('n', values['n'], 'max_n'), ('jobs', values['jobs'], 'max_jobs'),
+              ('max-runs', values['max_runs'], 'max_runs'), ('max-minutes', values['max_minutes'], 'max_minutes')]
     if args.timeout is not None:
-        checks.append(('timeout', args.timeout, caps['max_timeout']))
-    for name, value, cap in checks:
+        checks.append(('timeout', args.timeout, 'max_timeout'))
+    split = '--host' if args.command == 'check' else '--host or --case'  # check picks its own cases.
+    for name, value, key in checks:
+        cap = caps[key]
         if value > cap:  # The limit is the project's own: say where to raise it, not only that it is exceeded.
             parser.error(f'--{name} {value} is above the project limit of {cap}; raise [limits] '
-                         f'{name.replace("-", "_")} in {config.FILENAME} to allow it'
-                         + (', or split the run with --host or --case' if name == 'max-runs' else ''))
+                         f'{key} in {config.FILENAME} to allow it'
+                         + (f', or split the run with {split}' if name == 'max-runs' else ''))
         if value < 1:
             parser.error(f'--{name} must be between 1 and {cap} (limits in {config.FILENAME})')
     if getattr(args, 'max_cost_usd', None) is not None and not 0 <= args.max_cost_usd < math.inf:
@@ -770,8 +771,11 @@ def over_limit(args, jobs, limit, n):
         return sum(1 for job in jobs if keep(job))
     smaller = []
     hosts = sorted({job['host'] for job in jobs})
+    # A model flag for another host would refuse the narrower run, so offer only hosts that keep them all.
+    named = {value.partition('=')[0] for flag in ('model', 'base_model', 'head_model')
+             for value in getattr(args, flag, None) or []}
     if len(hosts) > 1:
-        smaller += [(f'--host {h}', count(lambda job, h=h: job['host'] == h)) for h in hosts]
+        smaller += [(f'--host {h}', count(lambda job, h=h: job['host'] == h)) for h in hosts if named <= {h}]
     if args.command != 'check':  # check picks its own cases.
         suites = {job['case'].id: job['case'].suite for job in jobs}
         if 'regression' in suites.values() and len(set(suites.values())) > 1:
@@ -779,7 +783,8 @@ def over_limit(args, jobs, limit, n):
         cases = list(dict.fromkeys(job['case'].id for job in jobs))
         if len(cases) > 1:
             smaller.append((f'--case {cases[0]}', count(lambda job: job['case'].id == cases[0])))
-    if n > check.GUARD_N:
+    # Explicit --looks must end at --n, so a smaller --n alone would be refused; check sets its own looks.
+    if n > check.GUARD_N and (args.command == 'check' or not getattr(args, 'looks', None)):
         smaller.append((f'--n {check.GUARD_N}', -(-len(jobs) * check.GUARD_N // n)))
     fits = [f'{flag} ({ui.count(trials, "trial")})' for flag, trials in smaller if trials <= limit]
     rest = [f'{flag} ({ui.count(trials, "trial")})' for flag, trials in smaller if trials > limit]
@@ -788,7 +793,11 @@ def over_limit(args, jobs, limit, n):
         text += '. Smaller plans that fit: ' + ', '.join(fits)
     if rest:
         text += ('. Still above it: ' if fits else '. Narrower plans, still above it: ') + ', '.join(rest)
-    return text + f'. Or raise [limits] max_runs in {config.FILENAME}, then pass --max-runs {len(jobs)}'
+    if len(jobs) <= runner.limits()['max_runs']:  # A lower --max-runs refused it: the project limit allows it.
+        return text + f'. Or pass --max-runs {len(jobs)}'
+    # Without --max-runs the plan takes the project limit, so raising it is enough.
+    return text + f'. Or raise [limits] max_runs in {config.FILENAME}' + (
+        f', then pass --max-runs {len(jobs)}' if getattr(args, 'max_runs', None) is not None else '')
 
 
 def cost_estimate(per_model, reported):
@@ -798,10 +807,12 @@ def cost_estimate(per_model, reported):
     for name, trials in per_model.items():
         host, _, model = name.partition(':')
         each = history.typical_cost(host, model) if reported.get(host, True) else None
-        found[name] = round(each * trials, 2) if each is not None else None
+        found[name] = each * trials if each is not None else None
         if each is None:
             unknown.append(name)
-    return {'usd': None if unknown else round(sum(found.values()), 2), 'per_model': found, 'unknown': unknown,
+    total = None if unknown else round(sum(found.values()), 2)  # Sum before rounding, so cents do not drift.
+    found = {name: None if part is None else round(part, 2) for name, part in found.items()}
+    return {'usd': total, 'per_model': found, 'unknown': unknown,
             'basis': 'the median host-reported cost of one trial of the model in past runs on this machine, times '
                      'the most trials the plan can run'}
 
@@ -881,8 +892,8 @@ def command_trials(parser, args, values, setups=None):
     args.noise_reference = noise_reference(parser, args.noise_floor) if getattr(args, 'noise_floor', None) else None
     blind = no_cost_hosts(hosts)
     if blind and args.max_cost_usd is not None:  # The cap counts reported cost only, so it never stops these hosts.
-        print(ui.warn(f'{", ".join(blind)} report{"s" if len(blind) == 1 else ""} no cost, so --max-cost-usd cannot '
-                      'stop their trials; bound them with --n or --max-runs'), file=sys.stderr)
+        print(ui.warn(f'{", ".join(blind)} report{"s" if len(blind) == 1 else ""} no cost, so --max-cost-usd does not '
+                      'count their trials; bound them with --n or --max-runs'), file=sys.stderr)
     if args.dry_run:
         trials = plan_view(jobs, setups, models, args.trigger)
         lines = [f"{t['case']} {t['host']}:{t['model']} {t['arm']}={t['revision']} #{t['index']}"
@@ -1438,6 +1449,15 @@ def command_schema(parser, args):
                                                   'cost_usd, num_turns, tool_errors, and wall_s over valid trials; '
                                                   'shift is where head values rank and p_value the Mann-Whitney '
                                                   'test, both None when an arm has no values; present with two arms',
+            'cases.<id>.hosts.<host>.zero_tolerance': '{assertion: str, head_failed_trials: [str], head_failures: '
+                                                      'int, head_valid: int, base_passes: int, base_valid: int, '
+                                                      'base_failures_elsewhere: [{host, passes, valid}], history: '
+                                                      '{failures, trials, runs}|None}; what a zero-tolerance '
+                                                      'regression rests on; present for a new zero-tolerance '
+                                                      'failure',
+            'cases.<id>.hosts.<host>.arms.<arm>.zero_failures': '{assertion: [trial folder]}: the trials that '
+                                                                'failed each zero-tolerance assertion, at most 5 '
+                                                                'each; assertions without failures are left out',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_values': '[number] for each efficiency metric over valid '
                                                                   'trials that report it',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_median': 'number | None for each efficiency metric',
@@ -1520,6 +1540,7 @@ def command_schema(parser, args):
             'trials': 'int', 'valid': 'int', 'primary': 'str', 'primary_passes': 'int',
             'primary_ci': '[float, float], 95% Wilson', 'assertion_passes': '{assertion: int}', 'all_pass': 'int',
             'cost_usd_total': 'float|None', 'cost_usd_median': 'float|None',
+            'seatrial_version': 'str|None: the seatrial that ran it; None before 0.7.2',
             'verdict': 'str|None: the comparison verdict, on the head row of a compare',
             'label': "'a/a' | 'a/b' | None: the summary label; an a/a verdict measures noise, not a change",
             'changes': 'trend --json only: [{field, label, from, to}] for setup, mcp, skill_tree, files_sha256, '
@@ -1649,7 +1670,11 @@ def command_status(parser, args):
 
 
 def init_arms(parser, args):
-    others = [flag for flag, on in (('--force', args.force), ('--baseline', args.baseline), ('--skills', args.skills),
+    others = [flag for flag, on in (('--force', args.force), ('--baseline', args.baseline),
+                                    ('--no-baseline', args.no_baseline), ('--skills', args.skills),
+                                    ('--layout', args.layout), ('--namespace', args.namespace),
+                                    ('--cases', args.cases != 'evals/cases'), ('--host', args.host),
+                                    ('--name', args.name), ('--no-example', args.no_example),
                                     ('--example', args.example), ('--max-cost-usd', args.max_cost_usd is not None))
               if on]
     if others:
@@ -1678,10 +1703,10 @@ def init_arms(parser, args):
 
 def command_init(parser, args):
     root = (args.config.parent if args.config else Path.cwd())
+    if args.arms:  # Before --example, so init_arms refuses the flags it does not take.
+        return init_arms(parser, args)
     if args.example:
         return init_example(parser, args, root)
-    if args.arms:
-        return init_arms(parser, args)
     if args.json and args.baseline:
         parser.error('--baseline runs trials and prints their report; with --json, run init, then the compare '
                      'in baseline.command')

@@ -73,11 +73,17 @@ def _discover(top, sha, files):
         found = DISCOVER.search(_show(top, sha, name) or '')
         if not found:
             continue
+        args = found.group(2)
         try:
-            words = shlex.split(found.group(2))
-        except ValueError:
-            continue
-        start, top_level, rest = '.', None, []
+            words = shlex.split(args)
+        except ValueError:  # In pyproject or setup.cfg the line sits in a string: drop its closing quote.
+            try:
+                words = shlex.split(args.rstrip()[:-1]) if args.rstrip()[-1:] in ('"', "'") else None
+            except ValueError:
+                words = None
+            if words is None:
+                continue
+        start, top_level, positional = '.', None, 0
         while words:
             word = words.pop(0)
             if word in ('-s', '--start-directory') and words:
@@ -89,8 +95,12 @@ def _discover(top, sha, files):
             elif word.startswith('-') and word not in ('-v', '--verbose', '-q', '--quiet', '-b', '--buffer',
                                                        '-f', '--failfast'):
                 return None  # An option this cannot carry over safely.
-            elif not word.startswith('-'):
-                start = word
+            elif not word.startswith('-'):  # discover [start [pattern [top]]]
+                if positional == 0:
+                    start = word
+                elif positional == 2:
+                    top_level = word
+                positional += 1
         base = PurePosixPath(start.removeprefix('./') or '.')
         if not all(str(base) == '.' or base in PurePosixPath(f).parents for f in files):
             return None
@@ -153,8 +163,11 @@ def pick_skill(cfg, revision):
         return setup.SMOKE_GROUP
     top = checks.repository()
     sha = checks.commit_sha(top, revision)
-    changed = checks.git(top, 'diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', '--no-renames',
-                         sha).split('\0')
+    parents = checks.git(top, 'rev-list', '--parents', '-n', '1', sha).split()[1:]
+    # Against the first parent, as draft() starts from it: diff-tree lists nothing for a merge commit.
+    changed = (checks.git(top, 'diff', '--name-only', '-z', '--no-renames', parents[0], sha) if parents else
+               checks.git(top, 'diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', '--no-renames',
+                          sha)).split('\0')
     found = infer_skill(cfg, top, [p for p in changed if p])
     if found:
         return found
@@ -202,7 +215,7 @@ def request_leaks(commit, tests, request):
     changed = [p for p in checks.git(top, 'diff', '--name-only', '-z', '--no-renames', parent, sha).split('\0') if p]
     source = [p for p in changed if p not in hidden and not test_paths(p) and not setup_path(p)]
     diff = brief.source_diff(top, parent, sha, source)
-    allowed = set(brief.interface_names(top, parent, sha, tests, diff))
+    allowed = set(brief.interface_names(top, parent, sha, tests, diff, limit=None))
     return [n for n in brief.new_names(top, parent, diff)
             if n not in allowed and re.search(rf'(?<![\w-]){re.escape(n)}(?![\w-])', request)]
 
@@ -218,7 +231,6 @@ def draft(cfg, revision, group=None, case_id=None, command=None, tests=None, hos
 
     host writes the request from the commit's message, diff, and tests (see brief.py); None uses the message."""
     from seatrial import brief, cases as case_index, setup
-    group = group or pick_skill(cfg, revision)
     top = checks.repository()
     sha = checks.commit_sha(top, revision)
     parents = checks.git(top, 'rev-list', '--parents', '-n', '1', sha).split()[1:]
@@ -227,6 +239,7 @@ def draft(cfg, revision, group=None, case_id=None, command=None, tests=None, hos
             raise ValueError(f'{revision} has no parent in this shallow clone; fetch the full history '
                              '(git fetch --unshallow, or fetch-depth: 0 in actions/checkout)')
         raise ValueError(f'{revision} is the first commit; it has no parent to start from')
+    group = group or pick_skill(cfg, revision)
     setup_path = checks.setup_filter()
     # NUL-separated, so Git does not quote paths with non-ASCII or special characters.
     fields = checks.git(top, 'diff', '--name-status', '-z', '--no-renames', parents[0], sha).split('\0')

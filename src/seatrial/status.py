@@ -40,13 +40,15 @@ def _own_cases(found):
     return sorted(case_id for case_id, case in found.items() if not _smoke(case_id, case) and not case.holdout)
 
 
-def _baseline_runs(cfg):
+def _baseline_runs(cfg, has_arms=False):
     """The newest run that graded the baseline, as {run_dir, date, commit, stopped_early, seatrial_version}, or None.
 
-    A baseline run compares the setup with none: arm current against no-setup, or any setup against
-    the NONE revision, as a project without the init arms grades it."""
+    A baseline run compares the setup with none: arm current against no-setup, or, in a project without
+    the init arms, any setup against the NONE revision. With the arms, an ad hoc compare against NONE,
+    such as of a feature branch, is not the baseline."""
     rows = [r for r in history.read()[0] if r.get('root') in (None, str(cfg.root)) and r.get('label') != 'a/a']
-    bare = {r.get('run_dir') for r in rows if (r.get('revision') or {}).get('name') == workspace.NONE}
+    bare = set() if has_arms else \
+        {r.get('run_dir') for r in rows if (r.get('revision') or {}).get('name') == workspace.NONE}
     heads = [r for r in rows if r.get('arm_name') == setup.BASELINE[1]
              or (r.get('run_dir') in bare and (r.get('revision') or {}).get('name') != workspace.NONE)]
     if not heads:
@@ -104,7 +106,13 @@ def read(cfg=None):
                        'draft one from a commit that added tests. No model calls.' + which,
                        f'seatrial new-case --from-commit HEAD{named} --no-model --json', **info)
     has_arms = all(name in cfg.arms for name in setup.BASELINE)
-    baseline = _baseline_runs(cfg)
+    missing = [name for name in setup.BASELINE if name not in cfg.arms]
+    # init --arms refuses a file that has either arm, so with one of them the user adds the other by hand.
+    add_arms = 'seatrial init --arms --json' if len(missing) == len(setup.BASELINE) else None
+    add_text = (f'First add the two arms it compares to {config.FILENAME}; no model calls.' if add_arms else
+                f'First add arm {", ".join(missing)} to {config.FILENAME} by hand: `seatrial init --arms` adds the '
+                'two only when neither exists.')
+    baseline = _baseline_runs(cfg, has_arms)
     info['baseline'] = baseline
     looks = check.looks(runner.limits()['max_n'])
     graded = setup.baseline_command(looks, own) + ' --dry-run'
@@ -124,17 +132,16 @@ def read(cfg=None):
                        + '. It spends quota, so show the dry-run plan and ask first.',
                        shlex.join(['seatrial', 'check', '--base', ref, '--dry-run', '--json']), **info)
     if baseline is None:  # After the branch's own change: that is what the user is working on.
-        return _result('no_baseline', 'Grade the baseline: your setup against no setup, on your cases. First add the '
-                       f'two arms it compares to {config.FILENAME}; no model calls. Then grade them: it spends quota, '
-                       'so show the dry-run plan and ask first.', 'seatrial init --arms --json', **info)
+        return _result('no_baseline', 'Grade the baseline: your setup against no setup, on your cases. ' + add_text
+                       + ' Then grade them: it spends quota, so show the dry-run plan and ask first.', add_arms, **info)
     if baseline.get('seatrial_version') != __version__:
         # A new seatrial may grade, count, or judge differently; a baseline from before 0.7.2 records no version.
         was = baseline.get('seatrial_version') or 'a version before 0.7.2'
         info['baseline_changes'] = [f'seatrial {was} -> {__version__}']
         return _result('stale_baseline', f'seatrial changed since the baseline was graded ({was} -> {__version__}). '
-                       'Grade it again; show the dry-run plan and ask first.',
-                       graded if has_arms else 'seatrial init --arms --json', **info)
-    if has_arms and baseline.get('commit'):
+                       + ('Grade it again' if has_arms else add_text + ' Then grade it again')
+                       + '; show the dry-run plan and ask first.', graded if has_arms else add_arms, **info)
+    if baseline.get('commit'):  # A baseline graded against NONE without the arms goes stale the same way.
         # The branch matches its base here, so changes since the baseline commit are the base branch's own.
         try:
             moved = _setup_changes(baseline['commit'], cfg, mine)[0]
@@ -143,8 +150,9 @@ def read(cfg=None):
         if moved:
             info['baseline_changes'] = moved
             return _result('stale_baseline', 'The agent setup changed since the baseline was graded ('
-                           + '; '.join(moved) + '). Grade it again; show the dry-run plan and ask first.',
-                           graded, **info)
+                           + '; '.join(moved) + '). '
+                           + ('Grade it again' if has_arms else add_text + ' Then grade it again')
+                           + '; show the dry-run plan and ask first.', graded if has_arms else add_arms, **info)
     if ref is None:
         return _result('up_to_date', 'Nothing to run: no base branch to compare a change with.', None, **info)
     return _result('up_to_date', f'Nothing to run: the agent setup is the same as on {ref}.', None, **info)

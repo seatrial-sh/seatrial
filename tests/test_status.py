@@ -82,6 +82,33 @@ class StatusTests(FakeProject, unittest.TestCase):
         self.assertEqual((data['state'], data['next_command']), ('up_to_date', None))
         self.assertEqual(data['baseline']['run_dir'], 'r2')
 
+    def test_with_one_baseline_arm_status_names_the_missing_arm(self):
+        with self.cfg.file.open('a') as handle:
+            handle.write('\n[arms.current]\nrevision = "HEAD"\n')
+        git(self.root, 'commit', '--quiet', '-am', 'test: add one arm')
+        ok, data = self.status()
+        self.assertEqual((data['state'], data['next_command']), ('no_baseline', None))
+        self.assertIn('no-setup', data['next'])
+
+    def test_with_the_arms_a_compare_against_none_is_not_the_baseline(self):
+        self.baseline_arms()
+        sha = git(self.root, 'rev-parse', 'HEAD')
+        row = {'schema': history.SCHEMA, 'date': '2026-12-01T00:00:00+00:00', 'root': str(self.cfg.root),
+               'run_dir': 'r3', 'case_id': 'demo-001', 'host': 'fake', 'label': None, 'seatrial_version': __version__,
+               'valid': 5, 'primary_passes': 4, 'all_pass': 4}
+        history.append([row | {'arm': 'base', 'revision': {'name': 'NONE'}},
+                        row | {'arm': 'head', 'revision': {'name': 'WORKTREE', 'sha': sha}}])
+        ok, data = self.status()
+        self.assertEqual(data['state'], 'no_baseline')
+        self.assertIsNone(data['baseline'])
+
+    def test_init_arms_refuses_the_flags_it_does_not_take(self):
+        before = self.cfg.file.read_text()
+        for flags in (['--example', 'demo'], ['--host', 'fake'], ['--no-baseline']):
+            with self.assertRaises(SystemExit):
+                self.cli('init', '--arms', *flags)
+        self.assertEqual(self.cfg.file.read_text(), before)
+
     def test_a_baseline_from_another_seatrial_version_is_stale(self):
         self.baseline_arms()
         self.graded(git(self.root, 'rev-parse', 'HEAD'), version=None)

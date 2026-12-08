@@ -78,14 +78,15 @@ in `seatrial.toml` is keyed by its name in records, `revisions`, `skill_trees`,
 its key. Fields that compare the two arms, such as `efficiency` and
 `interpretation.primary`, still say `base` and `head`.
 `--dry-run --json` adds `arms` and `setups` in the same shapes, `model` on each
-trial, `per_model` (`{"<host>:<model>": trials}`), and `cost_estimate_usd`: the
-median recorded cost of one trial of each model on this machine times the most
-trials the plan can run, or `null` when a model has no recorded cost or its host
-reports none (`cost_estimate.unknown` lists them; `cost_estimate.per_model` has
-each model's part). Give the user the estimate, or say it is unknown, before a
-native run. A plan above `max_runs` exits 2 with smaller plans and their trial
-counts: offer the one that fits, not a raised limit. `check` runs 5 trials per
-side, a guard against regressions; pass `--n 10` to claim an improvement.
+trial, `per_model` (`{"<host>:<model>": trials}`), and `cost_estimate_usd`. It is
+the median recorded cost of one trial of each model on this machine, times the
+most trials the plan can run. It is `null` when a model has no recorded cost or
+its host reports none. `cost_estimate.unknown` lists those models, and
+`cost_estimate.per_model` has each model's part. Give the user the estimate, or
+say it is unknown, before a native run. A plan above `max_runs` exits 2 with
+smaller plans and their trial counts. Offer the one that fits, not a raised
+limit. `check` runs 5 trials per side, a guard against regressions. Pass
+`--n 10` to claim an improvement.
 A `run` with `--model HOST=A,B` keys one arm per model by the model name; each
 runs only on its host (`summary.arm_hosts`) and has no `decision`.
 Each trial record has `model` (requested) and, when the host reports one,
@@ -261,8 +262,8 @@ branch). The first state that holds wins:
 | `no_cases` | No case besides the smoke case | `seatrial new-case --from-commit HEAD --no-model --json`, with `--skill NAME` when the project has one skill |
 | `no_baseline` | Arms `current` and `no-setup` exist, and no run graded them | the baseline compare with `--dry-run` |
 | `change_to_check` | The branch changed the agent setup against its base | `seatrial check --base REF --dry-run --json` |
-| `no_baseline` | No baseline arms, and no run graded a setup against `NONE` | `seatrial init --arms --json`: adds the two arms to `seatrial.toml` and gives the baseline compare in `baseline_command`; no model calls |
-| `stale_baseline` | The setup, or the seatrial version (`baseline_changes` says which), changed since the newest baseline run | the baseline compare with `--dry-run`, or `seatrial init --arms --json` without the arms |
+| `no_baseline` | No baseline arms, and no run graded a setup against `NONE` | `seatrial init --arms --json`: adds the two arms to `seatrial.toml` and gives the baseline compare in `baseline_command`; no model calls. `null` when only one arm exists, and `next` says which to add |
+| `stale_baseline` | The setup, or the seatrial version (`baseline_changes` says which), changed since the newest baseline run | the baseline compare with `--dry-run`, or `seatrial init --arms --json` without the arms; `null` when only one arm exists, and `next` says which to add |
 | `up_to_date` | Nothing to run | `null` |
 
 A `next_command` that spends quota is always a dry run: show its plan and
