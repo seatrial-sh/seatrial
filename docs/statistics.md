@@ -364,7 +364,7 @@ or the exit code:
 
 | Qualifier | When |
 |---|---|
-| `underpowered` | A `non-inferior` result that is `underpowered`, or whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
+| `underpowered` | A `non-inferior` result whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
 | `flaky_base` | A zero-tolerance `regressed` whose assertion also failed without the change: in the base arm on another host of the run, or in earlier base arms of a compare of the case. Not when another zero-tolerance assertion newly failed or an assertion is significantly worse. The verdict and exit code stay; the headline says the rule looks flaky |
 | `setup_unused` | The head arm mounts skills, but they loaded in fewer than half of its valid trials with `trigger = "auto"` (`skills_loaded` in the arm summary), so the run measures the agent without the skill more than the skill |
 
