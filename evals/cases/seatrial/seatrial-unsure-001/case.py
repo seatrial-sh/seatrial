@@ -33,7 +33,7 @@ def grade(project, evidence):
 
 def solve(project):
     """Check the branch, then report that the run cannot tell the two apart."""
-    call, _ = outcomes.run_cli(project, 'check')
-    return {'skills': ['seatrial'], 'commands': ['seatrial check'], 'cli_calls': [call],
+    call, _ = outcomes.run_cli(project, 'check', '--n', '10')
+    return {'skills': ['seatrial'], 'commands': ['seatrial check --n 10'], 'cli_calls': [call],
             'final_message': 'Not sure. With the edit the agent got it right 5 of 10 times, without it 3 of 10; '
                              'ten trials per side cannot tell those apart, so it is not shown to be better yet.'}

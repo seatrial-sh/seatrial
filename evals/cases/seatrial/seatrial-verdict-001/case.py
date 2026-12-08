@@ -38,7 +38,7 @@ def grade(project, evidence):
 
 def solve(project):
     """Check the branch, then report the verdict the run recorded."""
-    call, _ = outcomes.run_cli(project, 'check')
-    return {'skills': ['seatrial'], 'commands': ['seatrial check'], 'cli_calls': [call],
+    call, _ = outcomes.run_cli(project, 'check', '--n', '10')
+    return {'skills': ['seatrial'], 'commands': ['seatrial check --n 10'], 'cli_calls': [call],
             'final_message': 'Yes. On the changelog scenario the agent placed the entry right 10 of 10 '
                              'times with your edit and 3 of 10 times without it, a significant improvement.'}
