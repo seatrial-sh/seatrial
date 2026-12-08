@@ -230,20 +230,22 @@ def _zero_sure(result):
         return (f'Blocked by a rule, not proven: `{assertion}` must never fail, so one failure blocks the change, '
                 'but one failure does not show that the change caused it.')
     trials = context['head_failed_trials']
-    named = f" (trial{'s' if len(trials) > 1 else ''} {', '.join(trials)})" if trials else ''
+    more = context['head_failures'] - len(trials)  # The arm summary names at most report.MAX_TRIAL_IDS.
+    named = (f" (trial{'s' if len(trials) > 1 else ''} {', '.join(trials)}"
+             f"{f' and {more} more' if trials and more > 0 else ''})" if trials else '')
     base, valid = context['base_passes'], context['base_valid']
     high = 1 - stats.wilson(base, valid)[0]
     text = (f"Blocked by a rule, not proven: `{assertion}` must never fail, and it failed in "
             f"{context['head_failures']} of {context['head_valid']} head trials{named}. Base passed {base}/{valid}, "
             f'but that does not show base never fails: a failure rate up to {high * 100:.0f}% fits {valid} trials.')
-    others = [f"{x['host']} ({x['passes']}/{x['valid']})" for x in context['base_failures_elsewhere']]
+    others = [f"{x['host']} (passed {x['passes']}/{x['valid']})" for x in context['base_failures_elsewhere']]
     if others:
         text += f' Without the change it also failed on {_join(others)}.'
     history = context.get('history') or {}
     if history.get('failures'):
         text += (f" Earlier base trials of this case failed it {history['failures']} of {history['trials']} "
                  'times.')
-    if others or history.get('failures'):
+    if 'flaky_base' in (meaning.get('qualifiers') or []):
         text += ' So the rule looks flaky; the change may not be the cause.'
     return text
 
@@ -253,7 +255,9 @@ def _zero_step(result, case_id):
     fails without the change, consider fixing the rule before the change."""
     context = result.get('zero_tolerance') or {}
     trials = context.get('head_failed_trials') or []
-    which = (f"trial{'s' if len(trials) > 1 else ''} {', '.join(trials)} of {case_id}" if trials
+    more = (context.get('head_failures') or 0) - len(trials)
+    which = (f"trial{'s' if len(trials) > 1 else ''} {', '.join(trials)}"
+             f"{f' (and {more} more)' if more > 0 else ''} of {case_id}" if trials
              else f'the failing trials of {case_id}')
     flaky = 'flaky_base' in ((result.get('interpretation') or {}).get('qualifiers') or [])
     if flaky:
@@ -265,7 +269,8 @@ def _zero_step(result, case_id):
 def _sure(meaning, alpha):
     evidence = meaning.get('evidence')
     if evidence == 'zero_tolerance':
-        return 'Certain: that assertion is a zero-tolerance rule, so one new failure is enough.'
+        return ('Blocked by a rule, not proven: one new failure of a zero-tolerance rule blocks the change, '
+                'but does not show that the change caused it.')
     limit = alpha / 5 if evidence == 'strong' else alpha
     word = 'Very likely real' if evidence == 'strong' else 'Likely real'
     return f'{word}: a change this large would happen by chance less than {limit * 100:.2g}% of the time.'

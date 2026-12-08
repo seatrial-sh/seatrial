@@ -1315,6 +1315,15 @@ def command_schema(parser, args):
                                                   'cost_usd, num_turns, tool_errors, and wall_s over valid trials; '
                                                   'shift is where head values rank and p_value the Mann-Whitney '
                                                   'test, both None when an arm has no values; present with two arms',
+            'cases.<id>.hosts.<host>.zero_tolerance': '{assertion: str, head_failed_trials: [str], head_failures: '
+                                                      'int, head_valid: int, base_passes: int, base_valid: int, '
+                                                      'base_failures_elsewhere: [{host, passes, valid}], history: '
+                                                      '{failures, trials, runs}|None}; what a zero-tolerance '
+                                                      'regression rests on; present for a new zero-tolerance '
+                                                      'failure',
+            'cases.<id>.hosts.<host>.arms.<arm>.zero_failures': '{assertion: [trial folder]}: the trials that '
+                                                                'failed each zero-tolerance assertion, at most 5 '
+                                                                'each; assertions without failures are left out',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_values': '[number] for each efficiency metric over valid '
                                                                   'trials that report it',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_median': 'number | None for each efficiency metric',
