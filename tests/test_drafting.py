@@ -157,6 +157,13 @@ class DraftTests(ProjectCase, unittest.TestCase):
         self.assertEqual((case.skill, case.trigger, case.effort), ('demo', 'explicit', 'low'))
         text = Path(drafted['written'][0]).read_text()
         self.assertIn('measures the skill, not whether the agent finds it', text)
+        # A merge commit: the skill its change against the first parent touches.
+        main = git(self.root, 'rev-parse', '--abbrev-ref', 'HEAD')
+        git(self.root, 'checkout', '--quiet', '-b', 'side', 'HEAD^')
+        self.commit({'skills/demo/SKILL.md': '---\nname: demo\ndescription: Demo.\n---\nSide.\n'}, 'docs: demo')
+        git(self.root, 'checkout', '--quiet', main)
+        git(self.root, 'merge', '--quiet', '--no-ff', '--no-edit', 'side')
+        self.assertEqual(drafting.pick_skill(self.cfg, 'HEAD'), 'demo')
 
     def test_the_test_command_follows_the_projects_unittest_discover(self):
         self.seed()
@@ -167,6 +174,14 @@ class DraftTests(ProjectCase, unittest.TestCase):
         # A test outside the start folder cannot run through it: per file, as before.
         self.assertEqual(drafting.test_command(self.root, 'HEAD', ['other/test_c.py']),
                          'python3 -m unittest other/test_c.py')
+        # Positionals are discover's [start [pattern [top]]]; a pyproject string ends with its quote.
+        self.commit({'Makefile': "test:\n\tpython3 -m unittest discover tests 'test_*.py' .\n"}, 'chore: make')
+        self.assertEqual(drafting.test_command(self.root, 'HEAD', ['tests/test_calc.py']),
+                         'python3 -m unittest discover -s tests -t . -p test_calc.py')
+        self.commit({'Makefile': 'all:\n', 'pyproject.toml': '[tool.x]\ntest = "python -m unittest discover -s tests"\n'},
+                    'chore: pyproject')
+        self.assertEqual(drafting.test_command(self.root, 'HEAD', ['tests/test_calc.py']),
+                         'python3 -m unittest discover -s tests -p test_calc.py')
         self.commit({'package.json': '{"scripts": {"test": "vitest run"}}'}, 'chore: npm')
         self.assertEqual(drafting.test_command(self.root, 'HEAD', ['web/app.test.ts']), 'npm test --silent')
 
@@ -182,6 +197,10 @@ class DraftTests(ProjectCase, unittest.TestCase):
                          ['sub', 'SCALE_FACTOR'])
         self.assertEqual(brief.imported('import a.b as c\nfrom d import e\nc.f()\ne.g\nx.h'),
                          {'a', 'b', 'c', 'd', 'e', 'f', 'g'} - {'c'})
+        # Through attribute chains and calls: pkg.mod.new_func(), Thing().new_method().
+        self.assertEqual(brief.imported('import pkg.mod\nfrom t import Thing\npkg.mod.new_func()\n'
+                                        'Thing().new_method()\nx.y.z'),
+                         {'pkg', 'mod', 't', 'Thing', 'new_func', 'new_method'})
 
     def test_check_case_warns_when_the_request_names_what_only_the_change_has(self):
         self.commit({'calc.py': CALC}, 'feat: calc')
