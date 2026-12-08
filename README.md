@@ -124,7 +124,7 @@ production.
 | Verdict | What it means | Action |
 |---|---|---|
 | `improved` | Main check passed significantly more often, and no guardrail broke | Keep the change |
-| `no regression` | Nothing dropped beyond noise (`non-inferior` in CLI/JSON) | Safe to keep; not proven better |
+| `no regression` | No check dropped by more than two trials (`non-inferior` in CLI/JSON); `(small run)` when the run was too small to rule out a large drop | Safe to keep; not proven better. With `(small run)`, run more trials before you rely on it |
 | `regressed` | A must-pass guardrail broke, or a check got significantly worse | Block merge / revert |
 | `inconclusive` | Too close to call, or too few valid trials | Run the trial count the report suggests |
 

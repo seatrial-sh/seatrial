@@ -45,6 +45,8 @@ def badge(summary):
         color = next(c for floor, c in RATE_COLORS if int(shown) / 100 >= floor)
     else:
         message, color = STATUSES[found][:2]
+        if found == 'non-inferior' and headline.small_run(summary):  # No drop seen, but a large one not ruled out.
+            message += ' (small run)'
     if summary.get('stopped_early'):
         message += ' (partial)'
     return {'schemaVersion': 1, 'label': 'seatrial', 'message': message, 'color': color,

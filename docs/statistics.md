@@ -75,6 +75,12 @@ The verdict rule, applied per case and host:
 | `non-inferior` | No assertion drops by more than two trials' worth, and head has no zero-tolerance failure |
 | `inconclusive` | Any other result |
 
+The `non-inferior` margin is a point rule, not a statistical bound: two trials
+are 40 points at n = 5 and 20 at n = 10, so a `non-inferior` from a small run
+does not show that a large drop was ruled out. The interpretation then carries
+the `underpowered` qualifier (below), and the headline names any assertion that
+fell by two trials' worth or more.
+
 p < 0.05 means a difference this large would appear by chance less than 5% of
 the time if the revisions behaved the same. Fisher's test is conservative: its
 real false-positive rate is at or below 5%, so a verdict that rests on a p-value
@@ -348,6 +354,14 @@ the recommendation states the smallest change the run could detect instead of a
 trial count; a difference that small does not show the revisions are equivalent.
 `[limits] max_n` caps `--n` at 10 by default; raise it before a larger run.
 
+`qualifiers` lists what limits a verdict's claim, without changing the verdict
+or the exit code:
+
+| Qualifier | When |
+|---|---|
+| `underpowered` | A `non-inferior` result whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
+| `setup_unused` | The head arm mounts skills, but they loaded in fewer than half of its valid trials with `trigger = "auto"` (`skills_loaded` in the arm summary), so the run measures the agent without the skill more than the skill |
+
 ## Noise floor: A/A runs
 
 An A/A run compares a revision with itself:
@@ -611,10 +625,18 @@ and the next step. The rules, in order:
 | Any `regressed` | "made things worse", the first regressed case and its counts | From its `evidence`: certain (zero tolerance), very likely (`strong`), or likely (`significant`) | Do not merge as is |
 | Any `improved` | "helped", the first improved case and its counts | As above | Keep the change; rerun any `inconclusive` case |
 | Any `inconclusive` | "too early to tell", the assertion that dropped; or, when a zero-tolerance assertion failed on both sides, "cannot call it safe" | Not settled; or settled for now (zero tolerance) | The case's `recommendation`, such as `--n 22` or fix the assertion first |
-| All `non-inferior` | "no sign that it hurt", passes after and before | The drop the run could have missed: the largest `detectable_change`, or that the run is too small to rule out a drop when a case has none | Safe to keep, or, when the run could miss a drop over 50 points or has no `detectable_change`, run more trials; how many trials would show a gain |
+| All `non-inferior` | "no sign that it hurt", passes after and before | The drop the run could have missed: the largest `detectable_change`, or that the run is too small to rule out a drop when a case has none | Safe to keep, or, when the run could miss a drop over 50 points or has no `detectable_change`, run more trials (and raise `[limits] max_n` when that needs more than it allows); how many trials would show a gain |
+
+Below the `regressed` row, the result line also names up to three assertions,
+in any case and host, that fell by two trials' worth or more without a verdict,
+and "nothing got worse" becomes "nothing got significantly worse". With several
+hosts, the counts are of results (one per case and host), not cases. When a
+result carries `setup_unused`, the certainty line opens with how many head
+trials loaded the skills. A zero-tolerance failure on both sides shows both
+counts, so the reader sees which side did better.
 
 A run with one arm reports its pass rate with a Wilson interval and points to
-`compare`; a run across several models names each setup and pools no interval.
+`compare` (for the working tree, against no setup on the same cases and hosts); a run across several models names each setup and pools no interval.
 An improvement within the case's noise floor is kept only if a rerun confirms it. An A/A run reports how many cases disagreed with themselves. A
 regression leads even when another case improved, so a gain can never hide it.
 The README badge (`--format badge`) follows the same order, one word per

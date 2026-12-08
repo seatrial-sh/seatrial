@@ -105,7 +105,7 @@ label:
 | Any case `regressed` | `regressed` | coral `FF7A59` |
 | Any case `improved` | `improved` | cyan `4FD1FF` |
 | Any case `inconclusive` | `inconclusive` | amber `FFD166` |
-| Every compared case `non-inferior` | `no regression` | mint `7CF5C8` |
+| Every compared case `non-inferior` | `no regression`, or `no regression (small run)` when a case carries the `underpowered` qualifier | mint `7CF5C8` |
 | No case could be compared | `no verdict` | slate `8BA3C1` |
 
 A run that stopped early adds `(partial)`. A pass-rate badge is a rate, not a
