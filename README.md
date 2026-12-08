@@ -163,7 +163,7 @@ for publishing instructions.
 
 `seatrial check` runs the same way on your laptop and in CI: it detects which
 setup files changed on the pull request, validates graders, runs only the
-affected tests (stopping clear cases early at 5 trials), posts the PR comment,
+affected tests (5 trials per side, a guard against regressions), posts the PR comment,
 and exits `4` on any regression. Ask your agent to set it up, or run
 `seatrial ci` to write this workflow for your hosts and list the secrets to add:
 
@@ -298,8 +298,8 @@ installed.
 Trials default to each CLI's cheapest model unless you pick another.
 `seatrial check --dry-run` shows the trial plan before running, and
 `seatrial init` estimates baseline cost from past runs or runs a 1-trial pilot
-per setup first. `--max-cost-usd` hard-caps spend, and clear cases stop early
-at 5 trials per side.
+per setup first. `--max-cost-usd` hard-caps spend, and `check` runs 5 trials
+per side unless you pass `--n 10` to claim an improvement.
 
 **Where does my code go?**
 Nowhere new. seatrial makes zero network calls of its own and has no server or

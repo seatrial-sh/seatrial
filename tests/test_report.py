@@ -565,7 +565,7 @@ class HeadlineTests(unittest.TestCase):
         self.assertEqual(result['zero_tolerance']['base_failures_elsewhere'], [{'host': 'other', 'passes': 7, 'valid': 10}])
         self.assertIn('flaky_base', result['interpretation']['qualifiers'])
         _, sure, step = self.lines(data)
-        self.assertIn('Without the change it also failed on other (7/10). So the rule looks flaky', sure)
+        self.assertIn('Without the change it also failed on other (passed 7/10). So the rule looks flaky', sure)
         self.assertTrue(step.startswith('Read the failing trials of broken first'), step)
         self.assertEqual(result['decision']['verdict'], 'regressed')  # The gate stays: only the claim changes.
 
@@ -590,6 +590,20 @@ class HeadlineTests(unittest.TestCase):
         self.assertEqual(again['zero_tolerance']['history']['failures'], 2)
         self.assertIn('flaky_base', again['interpretation']['qualifiers'])
 
+    def test_a_regrade_reads_only_history_written_before_the_run(self):
+        data = headed(broken=comparison(arm(), arm(preserved=9)))
+        identity = {'version': 1, 'grader_sha256': 'g'}
+        data.update(n=10, created_at='20261201T120000Z',
+                    cases={'broken': dict(data['cases']['broken'], assertions=ASSERTIONS, identity=identity)})
+        data = report.correct(data, 'none')
+        rows = [{'case_id': 'broken', 'grader_sha256': 'g', 'verdict': None, 'run_dir': 'old', 'valid': 10,
+                 'date': '2026-11-30T12:00:00+00:00', 'assertion_passes': {'preserved': 9}},
+                {'case_id': 'broken', 'grader_sha256': 'g', 'verdict': None, 'run_dir': 'later', 'valid': 10,
+                 'date': '2026-12-05T12:00:00+00:00', 'assertion_passes': {'preserved': 2}}]  # Ran after it.
+        report.add_zero_history(data, rows, 'new')
+        result = data['cases']['broken']['hosts']['fake']
+        self.assertEqual(result['zero_tolerance']['history'], {'failures': 1, 'trials': 10, 'runs': 1})
+
     def test_an_arm_names_the_trials_that_failed_a_zero_tolerance_assertion(self):
         from types import SimpleNamespace
         case = SimpleNamespace(assertions=ASSERTIONS, primary='behavior')
@@ -597,6 +611,9 @@ class HeadlineTests(unittest.TestCase):
                     'assertions': [{'id': 'behavior', 'passed': True}, {'id': 'preserved', 'passed': ok}]}
                    for i, ok in enumerate([True, False, True, False])]
         self.assertEqual(report.summarize_arm(case, records)['zero_failures'], {'preserved': ['t1', 't3']})
+        # A trial with no result for the assertion counts as a failure, so it is named too.
+        records[0]['assertions'] = [{'id': 'behavior', 'passed': True}]
+        self.assertEqual(report.summarize_arm(case, records)['zero_failures'], {'preserved': ['t0', 't1', 't3']})
 
     def test_an_unsettled_drop_says_how_many_trials_settle_it(self):
         what, sure, step = self.lines(headed(unclear=comparison(arm(), arm(behavior=7))))

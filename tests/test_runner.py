@@ -435,7 +435,7 @@ class RunnerTests(FakeProject, unittest.TestCase):
         documented = json.loads(schema.getvalue())['summary_fields']
         for path, shape in documented.items():
             if any(f'present {when}' in shape for when in ('for --sequential', 'for A/A', 'with --noise-floor',
-                                                           'with arm models')) \
+                                                           'with arm models', 'for a new zero-tolerance')) \
                     or path == 'skills.<skill>.verdict_uncorrected':
                 continue  # The pooled test below regresses with and without the correction.
             for concrete in concrete_paths(path):
@@ -527,7 +527,8 @@ class RunnerTests(FakeProject, unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as schema:
             cli.main(['--config', str(self.cfg.file), 'schema', '--json'])
         for path, shape in json.loads(schema.getvalue())['summary_fields'].items():
-            if 'present with --noise-floor' in shape or 'present with arm models' in shape:
+            if 'present with --noise-floor' in shape or 'present with arm models' in shape \
+                    or 'present for a new zero-tolerance' in shape:
                 continue
             for concrete in concrete_paths(path):
                 node = summary
