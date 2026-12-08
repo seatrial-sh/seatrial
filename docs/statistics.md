@@ -359,7 +359,7 @@ or the exit code:
 
 | Qualifier | When |
 |---|---|
-| `underpowered` | A `non-inferior` result that is `underpowered`, or whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
+| `underpowered` | A `non-inferior` result whose `detectable_change` is over 50 points or `null`: the run saw no drop but could have missed a large one. Reports show `non-inferior, underpowered`, the badge `no regression (small run)` |
 | `setup_unused` | The head arm mounts skills, but they loaded in fewer than half of its valid trials with `trigger = "auto"` (`skills_loaded` in the arm summary), so the run measures the agent without the skill more than the skill |
 
 ## Noise floor: A/A runs

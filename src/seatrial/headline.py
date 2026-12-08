@@ -298,10 +298,12 @@ def _drops(summary, graded, skip=()):
         nb, nh = base['valid'], head['valid']
         if not nb or not nh:
             continue
+        # The margin decide() applied: two of the planned trials, not of the valid ones.
+        margin = 2 / (summary.get('n') or min(nb, nh))
         for a in entry.get('assertions') or base['assertion_passes']:
             bp, hp = base['assertion_passes'].get(a), head['assertion_passes'].get(a)
             drop = None if bp is None or hp is None else bp / nb - hp / nh
-            if drop is not None and drop >= 2 / min(nb, nh) - 1e-9 and (case_id, host, a) not in skip:
+            if drop is not None and drop >= margin - 1e-9 and (case_id, host, a) not in skip:
                 found.append((drop, case_id, host, a, f'{bp}/{nb}', f'{hp}/{nh}'))
     found.sort(key=lambda x: -x[0])
     return [x[1:] for x in found]
@@ -387,7 +389,8 @@ def _compare(summary, results, prefix, alpha):
             sides = (f"{_assertion_counts(summary, result, dropped, 'head')} passed with it, "
                      f"{_assertion_counts(summary, result, dropped, 'base')} without")
             return [prefix + f'Cannot call {lower} safe: `{dropped}` failed in {_where(case_id, host, summary)} '
-                    f"with and without it ({sides}{'; ' + count[2:-1] if count else ''})." + tail + _drop_text(summary, _drops(summary, graded)),
+                    f"with and without it ({sides}{'; ' + count[2:-1] if count else ''})." + tail
+                    + _drop_text(summary, _drops(summary, graded, skip={(case_id, host, dropped)})),
                     'Settled for now: that assertion is a zero-tolerance rule, and it already failed before the change.',
                     meaning.get('recommendation') or f'Fix `{dropped}` first, then compare again.'], rerun(summary)
         return [prefix + f'Too early to tell whether {lower} hurt: `{dropped}` dropped in '
