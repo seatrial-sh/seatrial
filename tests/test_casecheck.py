@@ -118,6 +118,29 @@ class CheckCaseTests(ProjectCase, unittest.TestCase):
         result = casecheck.check(self.write(BUILD + grade + SOLVE))
         self.assertTrue(result['ok'], result)
 
+    def test_case_ids_work_as_positional_selectors(self):
+        self.write(BUILD + GRADE + SOLVE)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(['--config', str(self.cfg.file), 'check-case', 'demo-001', '--json'])
+        self.assertEqual(code, cli.EXIT['ok'])
+        self.assertEqual([c['case'] for c in json.loads(out.getvalue())['cases']], ['demo-001'])
+
+    def test_a_warning_many_cases_share_prints_once_and_failures_stay_in_full(self):
+        same = {'check': 'reference', 'level': 'warn', 'detail': 'no solve(project) in case.py'}
+        results = [{'case': f'demo-00{i}', 'ok': True, 'checks': [{'check': 'build', 'level': 'ok', 'detail': 'x'}, same]}
+                   for i in range(1, 5)]
+        results.append({'case': 'demo-009', 'ok': False,
+                        'checks': [{'check': 'untouched', 'level': 'fail', 'detail': 'passes untouched'}, same]})
+        text = cli.check_case_text(results)
+        self.assertEqual(text.count('no solve(project)'), 1)
+        self.assertIn('no solve(project) in case.py  (5 cases; `seatrial check-case --verbose` lists each)', text)
+        self.assertIn('untouched  passes untouched', text)
+        self.assertNotIn('build  x', text)
+        verbose = cli.check_case_text(results, verbose=True)
+        self.assertEqual(verbose.count('no solve(project)'), 5)
+        self.assertIn('build  x', verbose)
+
     def test_cli_leaves_held_out_cases_out_without_holdout(self):
         self.write(BUILD + GRADE + SOLVE, TOML + 'holdout = true\n')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

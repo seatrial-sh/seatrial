@@ -23,7 +23,7 @@ runs. `seatrial COMMAND --help` lists every option, and
 | `status` | Say where the project is (`no_config`, `no_cases`, `no_baseline`, `change_to_check`, `stale_baseline`, or `up_to_date`) and the command to run next; no model calls |
 | `list` | List cases; accepts selectors |
 | `check` | Find what the branch changed against its base, run `check-case` and then a compare of 5 trials per side on the affected cases (`--n 10` to claim an improvement), and print a verdict; exits 4 on a regression, 0 when nothing changed |
-| `check-case` | Check each case with no model calls: the untouched project fails the primary assertion, and `solve()`, when the case has one, passes every assertion; exits 3 when a case fails |
+| `check-case` | Check each case with no model calls: the untouched project fails the primary assertion, and `solve()`, when the case has one, passes every assertion; exits 3 when a case fails. It prints failures and warnings, and a warning that three or more cases share once with its count; `--verbose` lists every check |
 | `ci` | Write a GitHub Actions workflow that runs `check` on each pull request and comments the report, for the configured hosts; `--dry-run` prints it; no model calls. [Continuous integration](ci.md#github-actions) |
 | `preregister [--claim ID]` | Lock the selected cases (version, grader and fixture hashes), which are claims and which are guards, and the trial plan in `preregistration.json` before writing the change they judge; `--verify` exits 3 when a locked case changed |
 | `new-case --skill S --id NAME-001` | Create a case skeleton; prompts on a terminal |
@@ -154,6 +154,11 @@ trials of a host that reports none. The plan warns. Bound those trials with
 3. Set a budget: `--n`, `--max-runs`, `--max-minutes`, and `--max-cost-usd` for
    hosts that report cost.
 
+Runs can go in parallel, such as one `compare` per host in two terminals: each
+run gets its own run directory and trial folders, and each appends its own rows
+to the trend history in one write. `--jobs` and `[limits] max_jobs` bound one
+run, not the sum, so mind the host's rate limits.
+
 A revision is a Git revision, `WORKTREE` (the skill files in the checkout with
 uncommitted changes), or `NONE`. `compare` defaults `--head` to `WORKTREE`, so
 `seatrial compare --base main` measures uncommitted edits. Each revision mounts
@@ -226,7 +231,8 @@ marked `wrong_model` and left out. See
 ### Select cases
 
 Selectors combine and repeat: `--case ID`, `--skill NAME`, `--rule ID`,
-`--suite capability|regression`, `--host NAME`, `--changed REF`. Cases marked `holdout = true` run
+`--suite capability|regression`, `--host NAME`, `--changed REF`. A case ID
+alone works too: `seatrial check-case demo-001` is `--case demo-001`. Cases marked `holdout = true` run
 only with `--holdout`, so you can tune a skill on some cases and check it on
 others; see [held-out cases](cases.md#held-out-cases).
 Cases marked `trigger = "auto"` test whether the agent loads the skill on its

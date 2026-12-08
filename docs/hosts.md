@@ -102,6 +102,12 @@ trial:
   them in `claudeMdExcludes`. User memory (`~/.claude/CLAUDE.md`) stays out, because
   the user source never loads. Managed memory applies whatever the sources are:
   `doctor` warns when it exists, because it reaches both arms.
+- Claude Code attribution: with no setting sources, Claude Code uses its defaults,
+  so a commit message or pull request text the agent writes gets Claude Code's
+  attribution footer, with an emoji. The user's own `includeCoAuthoredBy` setting
+  does not apply. A case that grades that text should accept the footer, or strip
+  it before it compares; a fixture's `.claude/settings.json` applies only in an arm
+  with `files`, so it does not turn the footer off in every arm.
 - Codex CLI: its sandbox cannot deny reads, so a trial can read the evaluated
   project. Codex reads `AGENTS.md` from the project, so mounted files load as they
   would in a checkout; the private `CODEX_HOME` keeps the user's `AGENTS.md` out.

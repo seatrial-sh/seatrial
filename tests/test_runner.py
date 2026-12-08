@@ -173,6 +173,10 @@ class RunnerTests(FakeProject, unittest.TestCase):
         run = json.loads(self.cli('runs', '--json')[1])[0]['path']
         ok, out = self.cli('report', run, '--format', 'badge')
         self.assertEqual(json.loads(out)['message'], 'A/A stable')
+        ok, out = self.cli('report', run, '--format', 'badge', '--json')  # The format asked for wins over --json.
+        self.assertEqual(json.loads(out)['message'], 'A/A stable')
+        ok, out = self.cli('report', run, '--format', 'html', '--json')
+        self.assertTrue(out.lstrip().startswith('<!'), out[:80])
         ok, out = self.cli('report', run, '--format', 'html')
         self.assertTrue(ok, out)
         self.assertIn('data-status="stable"', out)
