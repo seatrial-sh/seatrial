@@ -17,7 +17,10 @@ and stdout are a terminal; every value has a flag.
 
 ## JSON output
 
-With `--json`, stdout holds one JSON document. During `run` and `compare`, stderr
+With `--json`, stdout holds one JSON document. The exception is `--format badge`
+or `--format html` on `run`, `compare`, `check`, or `report`: stdout then holds the
+badge JSON or the HTML page, without `run_dir` or `headline`, and `--json` makes only
+errors and `--dry-run` plans JSON. During `run` and `compare`, stderr
 holds one JSON line per finished trial:
 
 ```json

@@ -112,7 +112,7 @@ def add_run_options(parser):
                         help=f'Exit {EXIT["regressed"]} when a comparison verdict is "regressed"')
     add_correction(parser)
     add_format(parser)
-    add_json(parser)
+    add_json(parser, pages=True)
 
 
 def add_correction(parser, default='none'):
@@ -140,8 +140,11 @@ def add_noise_floor(parser):
                              '`compare --base main --head main`; repeatable, the largest drift per case wins')
 
 
-def add_json(parser):
-    parser.add_argument('--json', action='store_true', help='Print JSON to stdout; progress goes to stderr')
+def add_json(parser, pages=False):
+    parser.add_argument('--json', action='store_true',
+                        help='Print JSON to stdout; progress goes to stderr' +
+                             ('. With --format badge or html, stdout holds the badge or page, and only errors and '
+                              '--dry-run plans are JSON' if pages else ''))
 
 
 def build_parser():
@@ -201,7 +204,7 @@ def build_parser():
     verdict.add_argument('--dry-run', action='store_true', help='Print what changed and the trial plan; make no '
                                                                 'native calls')
     add_format(verdict)
-    add_json(verdict)
+    add_json(verdict, pages=True)
     checking = commands.add_parser('check-case', help='Check case graders without model calls: the untouched '
                                    'project must fail, solve() must pass')
     add_selectors(checking)
@@ -292,7 +295,7 @@ def build_parser():
             add_format(sub)
             add_noise_floor(sub)
         add_correction(sub, default=None)
-        add_json(sub)
+        add_json(sub, pages=name == 'report')
     trend = commands.add_parser('trend', help='Show results of each case across runs, with identity changes marked')
     trend.add_argument('case_ids', nargs='*', default=[], metavar='CASE', help='Case ID; the same as --case ID')
     trend.add_argument('--case', action='append', default=[], help='Case ID; repeatable')
@@ -425,18 +428,22 @@ def check_case_text(results, verbose=False):
     for result in results:
         for item in result['checks']:
             if item['level'] == 'warn':
-                shared.setdefault((item['check'], item['detail']), []).append(result['case'])
+                cases = shared.setdefault((item['check'], item['detail']), [])
+                if result['case'] not in cases:  # A case that repeats a warning counts once.
+                    cases.append(result['case'])
     folded = {key for key, cases in shared.items() if len(cases) >= FOLD and not verbose}
     lines = []
     for result in results:
         head = ui.ok if result['ok'] else ui.bad
         lines.append(head(ui.style(result['case'], 'bold')))
         for item in result['checks']:
-            if not verbose and (item['level'] in ('ok', 'skip') or (item['check'], item['detail']) in folded):
+            if not verbose and (item['level'] in ('ok', 'skip')
+                                or (item['level'] == 'warn' and (item['check'], item['detail']) in folded)):
                 continue
             lines.append('  ' + marks[item['level']](f"{item['check']}  {item['detail']}"))
     for key in sorted(folded):
-        lines.append(ui.warn(f'{key[0]}  {key[1]}  ({len(shared[key])} cases; --verbose lists each)'))
+        lines.append(ui.warn(f'{key[0]}  {key[1]}  ({len(shared[key])} cases; '
+                             '`seatrial check-case --verbose` lists each)'))
     failed = sum(not r['ok'] for r in results)
     solved = sum(any(c['check'] == 'reference' and c['level'] == 'ok' for c in r['checks']) for r in results)
     lines.append(ui.style(f"{ui.count(len(results), 'case')} checked, {failed} failed, "
@@ -448,7 +455,7 @@ def emit_nothing(args, data, text):
     """Print a `check` that compared nothing. Badge and HTML still print a `no results` badge or page on
     stdout, so a file it is redirected to stays valid, and the message goes to stderr."""
     fmt = getattr(args, 'format', 'table')
-    if fmt not in PAGES:
+    if fmt not in PAGES or (args.json and data.get('dry_run')):  # Under --json, a dry run prints its plan, no page.
         emit(args, data, text)
         return
     print(text, file=sys.stderr)
@@ -1135,14 +1142,19 @@ def command_trend(parser, args):
         parser.error('--window must be at least 1')
     reference = noise_reference(parser, args.noise_floor) if args.noise_floor else None
     found, skipped = history.read(cases=args.case, hosts=args.host, arms=args.arm)
+    # A/A rows from any arm measure the floor, so read them past the --case, --host, and --arm filters.
+    every = history.read()[0] if args.case or args.host or args.arm else found
+    # A case ID no row names, such as a stray word read as one, would print nothing and pass --fail-on-drift.
+    # Look in every row, so a real case that --host or --arm filters out is not called a wrong ID.
+    unseen = sorted(set(args.case) - {row.get('case_id') for row in every})
+    if unseen:
+        print(ui.warn(f"no trend rows for {', '.join(unseen)}; check the case IDs"), file=sys.stderr)
     # Mark changes before the skill and date filters, so a row's marker compares it with the run before it.
     grouped = history.series(found)
     if args.skill:
         grouped = {key: [r for r in group if r.get('skill') in args.skill] for key, group in grouped.items()}
         grouped = {key: group for key, group in grouped.items() if group}
     # Drift tests the full series, so --since and --last narrow what prints, not the baseline.
-    # A/A rows from any arm measure the floor, so read them past the --case, --host, and --arm filters.
-    every = history.read()[0] if args.case or args.host or args.arm else found
     # A --noise-floor run that also wrote history rows is one A/A run, so read it from the run only.
     floors = drift.merge_floors(drift.floors_from_history(every, skip_runs=(reference or {}).get('runs', ())),
                                 drift.floors_from_reference(reference))
@@ -1292,7 +1304,8 @@ def command_schema(parser, args):
                          'at max_n), holm correction, and the configured model of each host',
                   'json': '{check: {base_ref, base, changed, selected_because, compared, validated_only}} beside '
                           'the compare document; {ok: true, checked: false, message} when nothing needs trials, '
-                          'with dry_run: true and count: 0 under --dry-run',
+                          'with dry_run: true and count: 0 under --dry-run; with --format badge or html, the '
+                          'badge or page instead, unless --dry-run',
                   'exit': 'ok when nothing changed; config when a case fails check-case; regressed on a '
                           'regressed verdict; failed when the run stopped early; no_cases when the project has '
                           'no cases; usage on a bad --base or --host'},
@@ -1940,7 +1953,12 @@ def load_config(parser, args):
 def main(argv=None):
     parser = build_parser()
     Parser.json_errors = '--json' in (sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(argv)
+    args, rest = parser.parse_known_args(argv)
+    # argparse takes positionals in one run, so `run demo-001 --n 3 demo-002` leaves demo-002 over: a case ID too.
+    if rest and hasattr(args, 'case_ids') and not any(token.startswith('-') for token in rest):
+        args.case_ids = [*args.case_ids, *rest]
+    elif rest:
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
     if getattr(args, 'case_ids', None):  # `seatrial run demo-001` reads as `--case demo-001`.
         args.case = [*args.case, *args.case_ids]
     if args.no_color:

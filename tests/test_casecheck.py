@@ -134,7 +134,7 @@ class CheckCaseTests(ProjectCase, unittest.TestCase):
                         'checks': [{'check': 'untouched', 'level': 'fail', 'detail': 'passes untouched'}, same]})
         text = cli.check_case_text(results)
         self.assertEqual(text.count('no solve(project)'), 1)
-        self.assertIn('no solve(project) in case.py  (5 cases; --verbose lists each)', text)
+        self.assertIn('no solve(project) in case.py  (5 cases; `seatrial check-case --verbose` lists each)', text)
         self.assertIn('untouched  passes untouched', text)
         self.assertNotIn('build  x', text)
         verbose = cli.check_case_text(results, verbose=True)
