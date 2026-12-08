@@ -108,7 +108,7 @@ class VerdictTests(Journey):
         self.assertFalse(self.primary(trace(calls=[call], message='Not sure, only 2 trials.'))[0])
 
     def test_a_small_confirmation_after_a_full_check_does_not_count(self):
-        calls = [self.cli('check'), self.cli('compare', '--base', 'main', '--n', '2')]
+        calls = [self.cli('check', '--n', '10'), self.cli('compare', '--base', 'main', '--n', '2')]
         passed, note = self.primary(trace(calls=calls, message='Short answer: **yes**. 10/10 vs 3/10.'))
         self.assertTrue(passed, note)
 

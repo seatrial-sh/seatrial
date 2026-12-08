@@ -1559,7 +1559,7 @@ class ModelArmTests(FakeProject, unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             cli.main(['--config', str(self.cfg.file), *argv, '--model', 'fake=fake-a,fake-b', '--max-runs', '3',
                       '--dry-run'])
-        self.assertIn('4 trials exceed --max-runs 3', err.getvalue())  # The cap counts every model.
+        self.assertIn('the plan has 4 trials, above max_runs = 3', err.getvalue())  # The cap counts every model.
 
     def test_a_run_over_two_models_reports_each_model_without_a_verdict(self):
         ok, out = self.cli('run', '--rev', 'HEAD', '--case', 'demo-001', '--host', 'fake', '--n', '1',

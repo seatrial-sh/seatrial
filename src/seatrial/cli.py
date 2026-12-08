@@ -183,8 +183,9 @@ def build_parser():
                               'main, or master); the base arm is its merge base with HEAD')
     verdict.add_argument('--host', action='append', default=[], help='Host adapter; repeatable')
     verdict.add_argument('--n', type=int, default=None,
-                         help=f'Most trials per side; the run stops at {check.LOOKS[0]} when the verdict is clear '
-                              f'(default {check.LOOKS[-1]}, capped at max_n)')
+                         help=f'Most trials per side (default {check.GUARD_N}, a guard against regressions); '
+                              f'--n {check.LOOKS[-1]} claims an improvement, stopping at {check.LOOKS[0]} when the '
+                              'verdict is clear (at most max_n)')
     verdict.add_argument('--max-runs', type=int, default=None, help='Refuse plans with more trials')
     verdict.add_argument('--max-cost-usd', type=float, default=None,
                          help='Stop scheduling once host-reported cost reaches this total; trials on a host '
@@ -504,7 +505,7 @@ def command_check(parser, args):
     hosts = check.trial_hosts(compared, because, found, args.host)
     if hosts is not None:  # Leave out hosts the change does not reach: their arms would be the same.
         args.host = hosts
-    looks = check.looks(runner.limits()['max_n'], args.n)
+    looks = check.looks(runner.limits()['max_n'], args.n or check.GUARD_N)
     defaults = {'case': [c.id for c in compared], 'skill': [], 'rule': [], 'suite': [], 'holdout': False,
                 'changed': None, 'n': None, 'model': [], 'effort': None, 'trigger': None, 'timeout': None,
                 'jobs': None, 'max_minutes': None, 'budget_usd': None, 'fail_on_regression': True,
@@ -640,13 +641,18 @@ def resolve_options(parser, args):
     values = {'n': pick(args.n, cfg.defaults['n']), 'jobs': pick(args.jobs, cfg.defaults['jobs']),
               'max_runs': pick(args.max_runs, caps['max_runs']),
               'max_minutes': pick(args.max_minutes, caps['max_minutes'])}
-    checks = [('n', values['n'], caps['max_n']), ('jobs', values['jobs'], caps['max_jobs']),
-              ('max-runs', values['max_runs'], caps['max_runs']),
-              ('max-minutes', values['max_minutes'], caps['max_minutes'])]
+    checks = [('n', values['n'], 'max_n'), ('jobs', values['jobs'], 'max_jobs'),
+              ('max-runs', values['max_runs'], 'max_runs'), ('max-minutes', values['max_minutes'], 'max_minutes')]
     if args.timeout is not None:
-        checks.append(('timeout', args.timeout, caps['max_timeout']))
-    for name, value, cap in checks:
-        if not 1 <= value <= cap:
+        checks.append(('timeout', args.timeout, 'max_timeout'))
+    split = '--host' if args.command == 'check' else '--host or --case'  # check picks its own cases.
+    for name, value, key in checks:
+        cap = caps[key]
+        if value > cap:  # The limit is the project's own: say where to raise it, not only that it is exceeded.
+            parser.error(f'--{name} {value} is above the project limit of {cap}; raise [limits] '
+                         f'{key} in {config.FILENAME} to allow it'
+                         + (f', or split the run with {split}' if name == 'max-runs' else ''))
+        if value < 1:
             parser.error(f'--{name} must be between 1 and {cap} (limits in {config.FILENAME})')
     if getattr(args, 'max_cost_usd', None) is not None and not 0 <= args.max_cost_usd < math.inf:
         parser.error('--max-cost-usd must be a number, 0 or more')
@@ -718,8 +724,75 @@ def plan(parser, args, setups):
     if not jobs:
         parser.error('no trial matches: the selected cases do not run on the selected hosts')
     if len(jobs) > values['max_runs']:
-        parser.error(f'{len(jobs)} trials exceed --max-runs {values["max_runs"]}')
+        parser.error(over_limit(args, jobs, values['max_runs'], values['n']))
     return chosen, hosts, setups, models, arm_hosts, jobs, values
+
+
+def over_limit(args, jobs, limit, n):
+    """Why the plan is refused, with smaller plans that fit and their trial counts."""
+    def count(keep):
+        return sum(1 for job in jobs if keep(job))
+    smaller = []
+    hosts = sorted({job['host'] for job in jobs})
+    # A model flag for another host would refuse the narrower run, so offer only hosts that keep them all.
+    named = {value.partition('=')[0] for flag in ('model', 'base_model', 'head_model')
+             for value in getattr(args, flag, None) or []}
+    if len(hosts) > 1:
+        smaller += [(f'--host {h}', count(lambda job, h=h: job['host'] == h)) for h in hosts if named <= {h}]
+    if args.command != 'check':  # check picks its own cases.
+        suites = {job['case'].id: job['case'].suite for job in jobs}
+        if 'regression' in suites.values() and len(set(suites.values())) > 1:
+            smaller.append(('--suite regression', count(lambda job: job['case'].suite == 'regression')))
+        cases = list(dict.fromkeys(job['case'].id for job in jobs))
+        if len(cases) > 1:
+            smaller.append((f'--case {cases[0]}', count(lambda job: job['case'].id == cases[0])))
+    # Explicit --looks must end at --n, so a smaller --n alone would be refused; check sets its own looks.
+    if n > check.GUARD_N and (args.command == 'check' or not getattr(args, 'looks', None)):
+        smaller.append((f'--n {check.GUARD_N}', -(-len(jobs) * check.GUARD_N // n)))
+    fits = [f'{flag} ({ui.count(trials, "trial")})' for flag, trials in smaller if trials <= limit]
+    rest = [f'{flag} ({ui.count(trials, "trial")})' for flag, trials in smaller if trials > limit]
+    text = f'the plan has {len(jobs)} trials, above max_runs = {limit}'
+    if fits:
+        text += '. Smaller plans that fit: ' + ', '.join(fits)
+    if rest:
+        text += ('. Still above it: ' if fits else '. Narrower plans, still above it: ') + ', '.join(rest)
+    if len(jobs) <= runner.limits()['max_runs']:  # A lower --max-runs refused it: the project limit allows it.
+        return text + f'. Or pass --max-runs {len(jobs)}'
+    # Without --max-runs the plan takes the project limit, so raising it is enough.
+    return text + f'. Or raise [limits] max_runs in {config.FILENAME}' + (
+        f', then pass --max-runs {len(jobs)}' if getattr(args, 'max_runs', None) is not None else '')
+
+
+def cost_estimate(per_model, reported):
+    """{usd, per_model, unknown, basis} for a dry run: the median recorded cost of one trial of each model,
+    times its planned trials. usd is None unless every model has a recorded cost."""
+    found, unknown = {}, []
+    for name, trials in per_model.items():
+        host, _, model = name.partition(':')
+        each = history.typical_cost(host, model) if reported.get(host, True) else None
+        found[name] = each * trials if each is not None else None
+        if each is None:
+            unknown.append(name)
+    total = None if unknown else round(sum(found.values()), 2)  # Sum before rounding, so cents do not drift.
+    found = {name: None if part is None else round(part, 2) for name, part in found.items()}
+    return {'usd': total, 'per_model': found, 'unknown': unknown,
+            'basis': 'the median host-reported cost of one trial of the model in past runs on this machine, times '
+                     'the most trials the plan can run'}
+
+
+def cost_lines(estimate, reported):
+    lines = []
+    if estimate['usd'] is not None:
+        lines.append(ui.info(f'about {estimate["usd"]:.2f} USD at most, from past runs of the same models'))
+    for name in estimate['unknown']:
+        host = name.partition(':')[0]
+        lines.append(ui.info(f'{name}: cost unknown, ' + ('the host reports no cost' if not reported.get(host, True)
+                                                          else 'no past run of this model here')))
+    return lines
+
+
+def no_cost_hosts(hosts):
+    return [h for h in hosts if not registry.get(h).reports_cost]
 
 
 def plan_view(jobs, setups, models, trigger=None):
@@ -780,6 +853,10 @@ def command_trials(parser, args, values, setups=None):
     check_arm_servers(parser, setups, chosen, hosts)
     # Read the A/A runs before any trial, so a wrong --noise-floor fails fast.
     args.noise_reference = noise_reference(parser, args.noise_floor) if getattr(args, 'noise_floor', None) else None
+    blind = no_cost_hosts(hosts)
+    if blind and args.max_cost_usd is not None:  # The cap counts reported cost only, so it never stops these hosts.
+        print(ui.warn(f'{", ".join(blind)} report{"s" if len(blind) == 1 else ""} no cost, so --max-cost-usd does not '
+                      'count their trials; bound them with --n or --max-runs'), file=sys.stderr)
     if args.dry_run:
         trials = plan_view(jobs, setups, models, args.trigger)
         lines = [f"{t['case']} {t['host']}:{t['model']} {t['arm']}={t['revision']} #{t['index']}"
@@ -790,8 +867,11 @@ def command_trials(parser, args, values, setups=None):
         lines = [f'arm {key}: {arms.describe(setup)}' for key, setup in setups.items()] + lines
         if len(per_model) > len(hosts):  # Several models on one host: say how the plan splits.
             lines += [ui.info(f'{name}: {ui.count(count, "trial")}') for name, count in per_model.items()]
+        reported = {h: registry.get(h).reports_cost for h in hosts}
+        estimate = cost_estimate(per_model, reported)
+        lines += cost_lines(estimate, reported)
         data = {'dry_run': True, 'arms': list(setups), 'setups': setups, 'trials': trials, 'count': len(trials),
-                'per_model': per_model} | extra(args)
+                'per_model': per_model, 'cost_estimate_usd': estimate['usd'], 'cost_estimate': estimate} | extra(args)
         if args.because is not None:
             data['selected_because'] = {c.id: args.because[c.id] for c in chosen}
             lines = [ui.info(f"{c.id}: {'; '.join(args.because[c.id])}") for c in chosen] + lines
@@ -1185,8 +1265,9 @@ def command_schema(parser, args):
                                        'on that host only; each arm runs its side\'s model',
                               'cases': 'only case files, shared paths, identity_files, or python_path changed: '
                                        'check-case on those cases, no trials'},
-                  'run': f'check-case first, then a sequential compare with looks {list(check.LOOKS)} per arm '
-                         '(capped at max_n), holm correction, and the configured model of each host',
+                  'run': f'check-case first, then a guard compare with {check.GUARD_N} trials per arm (--n '
+                         f'{check.LOOKS[-1]}: sequential looks {list(check.LOOKS)}, to claim an improvement; capped '
+                         'at max_n), holm correction, and the configured model of each host',
                   'json': '{check: {base_ref, base, changed, selected_because, compared, validated_only}} beside '
                           'the compare document; {ok: true, checked: false, message} when nothing needs trials, '
                           'with dry_run: true and count: 0 under --dry-run',

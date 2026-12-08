@@ -75,7 +75,15 @@ in `seatrial.toml` is keyed by its name in records, `revisions`, `skill_trees`,
 its key. Fields that compare the two arms, such as `efficiency` and
 `interpretation.primary`, still say `base` and `head`.
 `--dry-run --json` adds `arms` and `setups` in the same shapes, `model` on each
-trial, and `per_model` (`{"<host>:<model>": trials}`).
+trial, `per_model` (`{"<host>:<model>": trials}`), and `cost_estimate_usd`. It is
+the median recorded cost of one trial of each model on this machine, times the
+most trials the plan can run. It is `null` when a model has no recorded cost or
+its host reports none. `cost_estimate.unknown` lists those models, and
+`cost_estimate.per_model` has each model's part. Give the user the estimate, or
+say it is unknown, before a native run. A plan above `max_runs` exits 2 with
+smaller plans and their trial counts. Offer the one that fits, not a raised
+limit. `check` runs 5 trials per side, a guard against regressions. Pass
+`--n 10` to claim an improvement.
 A `run` with `--model HOST=A,B` keys one arm per model by the model name; each
 runs only on its host (`summary.arm_hosts`) and has no `decision`.
 Each trial record has `model` (requested) and, when the host reports one,

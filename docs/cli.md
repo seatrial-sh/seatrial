@@ -22,7 +22,7 @@ runs. `seatrial COMMAND --help` lists every option, and
 | `doctor` | Check the environment; exits 3 when a check fails |
 | `status` | Say where the project is (`no_config`, `no_cases`, `no_baseline`, `change_to_check`, `stale_baseline`, or `up_to_date`) and the command to run next; no model calls |
 | `list` | List cases; accepts selectors |
-| `check` | Find what the branch changed against its base, run `check-case` and then a sequential compare on the affected cases, and print a verdict; exits 4 on a regression, 0 when nothing changed |
+| `check` | Find what the branch changed against its base, run `check-case` and then a compare of 5 trials per side on the affected cases (`--n 10` to claim an improvement), and print a verdict; exits 4 on a regression, 0 when nothing changed |
 | `check-case` | Check each case with no model calls: the untouched project fails the primary assertion, and `solve()`, when the case has one, passes every assertion; exits 3 when a case fails |
 | `ci` | Write a GitHub Actions workflow that runs `check` on each pull request and comments the report, for the configured hosts; `--dry-run` prints it; no model calls. [Continuous integration](ci.md#github-actions) |
 | `preregister [--claim ID]` | Lock the selected cases (version, grader and fixture hashes), which are claims and which are guards, and the trial plan in `preregistration.json` before writing the change they judge; `--verify` exits 3 when a locked case changed |
@@ -119,9 +119,10 @@ seatrial check
 3. It runs `check-case` on those cases, with no model calls, and stops with
    exit 3 if a grader is broken.
 4. It compares the merge base with your working tree on each host's configured
-   model: 5 trials per side, and 10 only for a case whose result is still open
-   (a sequential compare with a Holm correction). `--n N` raises or lowers
-   that most, up to `max_n`.
+   model: 5 trials per side, a guard against regressions, with a Holm
+   correction. To claim an improvement, pass `--n 10`: a sequential compare
+   that stops at 5 for a case whose result is clear and goes on to 10 for the
+   rest. `--n N` sets the most, up to `max_n`.
 5. It prints the verdict as three plain sentences, then the tables, and exits 4
    on a `regressed` verdict.
 
@@ -129,6 +130,19 @@ When only cases changed, both sides would run the same setup, so `check` runs
 `check-case` and no trials. When nothing relevant changed, it says so and
 exits 0. `seatrial check --dry-run` shows what it found and the trial plan
 without spending quota.
+
+A plan with more trials than `max_runs` stops before any trial. The error lists
+smaller plans and their trial counts. It can offer one host at a time
+(`--host`) or fewer trials (`--n 5`). On `run` and `compare` it can also offer
+one suite or one case. You can also raise `[limits] max_runs` in `seatrial.toml`.
+
+`--dry-run` also estimates the cost. `cost_estimate_usd` in the JSON is the
+median recorded cost of one trial of each model in past runs on this machine,
+times the most trials the plan can run. It is `null` when a model has no
+recorded cost, or its host reports none. `cost_estimate.unknown` lists those
+models. `--max-cost-usd` counts only reported cost, so it does not count the
+trials of a host that reports none. The plan warns. Bound those trials with
+`--n` or `--max-runs`.
 
 ## Run and compare
 
@@ -497,9 +511,9 @@ Without an agent, the same work runs as six steps of commands.
    `beyond noise`. Undecided results say how many trials would decide them.
    Repeat steps 3 and 4 for each edit.
 5. **Gate.** On each pull request, run only the cases the change affects, on a
-   cheap model, with a correction. `seatrial check` does this in one command;
-   a clear case stops after 5 trials per revision, and only an unclear one runs
-   to 10. Spelled out with `compare`:
+   cheap model, with a correction. `seatrial check` does this in one command.
+   It runs 5 trials per revision. With `--n 10`, a clear case stops after 5,
+   and only an unclear one runs to 10. Spelled out with `compare`:
 
    ```sh
    seatrial compare --base origin/main --changed origin/main --n 10 --sequential \
