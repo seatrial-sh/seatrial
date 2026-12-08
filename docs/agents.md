@@ -258,8 +258,8 @@ branch). The first state that holds wins:
 | `no_cases` | No case besides the smoke case | `seatrial new-case --from-commit HEAD --no-model --json`, with `--skill NAME` when the project has one skill |
 | `no_baseline` | Arms `current` and `no-setup` exist, and no run graded them | the baseline compare with `--dry-run` |
 | `change_to_check` | The branch changed the agent setup against its base | `seatrial check --base REF --dry-run --json` |
-| `no_baseline` | No baseline arms, and no run graded a setup against `NONE` | `seatrial init --arms --json`: adds the two arms to `seatrial.toml` and gives the baseline compare in `baseline_command`; no model calls |
-| `stale_baseline` | The setup, or the seatrial version (`baseline_changes` says which), changed since the newest baseline run | the baseline compare with `--dry-run`, or `seatrial init --arms --json` without the arms |
+| `no_baseline` | No baseline arms, and no run graded a setup against `NONE` | `seatrial init --arms --json`: adds the two arms to `seatrial.toml` and gives the baseline compare in `baseline_command`; no model calls. `null` when only one arm exists, and `next` says which to add |
+| `stale_baseline` | The setup, or the seatrial version (`baseline_changes` says which), changed since the newest baseline run | the baseline compare with `--dry-run`, or `seatrial init --arms --json` without the arms; `null` when only one arm exists, and `next` says which to add |
 | `up_to_date` | Nothing to run | `null` |
 
 A `next_command` that spends quota is always a dry run: show its plan and

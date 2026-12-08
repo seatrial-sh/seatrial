@@ -1477,6 +1477,7 @@ def command_schema(parser, args):
             'trials': 'int', 'valid': 'int', 'primary': 'str', 'primary_passes': 'int',
             'primary_ci': '[float, float], 95% Wilson', 'assertion_passes': '{assertion: int}', 'all_pass': 'int',
             'cost_usd_total': 'float|None', 'cost_usd_median': 'float|None',
+            'seatrial_version': 'str|None: the seatrial that ran it; None before 0.7.2',
             'verdict': 'str|None: the comparison verdict, on the head row of a compare',
             'label': "'a/a' | 'a/b' | None: the summary label; an a/a verdict measures noise, not a change",
             'changes': 'trend --json only: [{field, label, from, to}] for setup, mcp, skill_tree, files_sha256, '
@@ -1606,7 +1607,11 @@ def command_status(parser, args):
 
 
 def init_arms(parser, args):
-    others = [flag for flag, on in (('--force', args.force), ('--baseline', args.baseline), ('--skills', args.skills),
+    others = [flag for flag, on in (('--force', args.force), ('--baseline', args.baseline),
+                                    ('--no-baseline', args.no_baseline), ('--skills', args.skills),
+                                    ('--layout', args.layout), ('--namespace', args.namespace),
+                                    ('--cases', args.cases != 'evals/cases'), ('--host', args.host),
+                                    ('--name', args.name), ('--no-example', args.no_example),
                                     ('--example', args.example), ('--max-cost-usd', args.max_cost_usd is not None))
               if on]
     if others:
@@ -1635,10 +1640,10 @@ def init_arms(parser, args):
 
 def command_init(parser, args):
     root = (args.config.parent if args.config else Path.cwd())
+    if args.arms:  # Before --example, so init_arms refuses the flags it does not take.
+        return init_arms(parser, args)
     if args.example:
         return init_example(parser, args, root)
-    if args.arms:
-        return init_arms(parser, args)
     if args.json and args.baseline:
         parser.error('--baseline runs trials and prints their report; with --json, run init, then the compare '
                      'in baseline.command')
