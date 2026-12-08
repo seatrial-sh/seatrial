@@ -906,6 +906,11 @@ def publish(args, meta, records, chosen, work, name='summary.json', command=None
     if getattr(args, 'noise_reference', None):
         meta = dict(meta, noise_reference=args.noise_reference)
     summary = report.summarize(meta, records, chosen, correction)
+    if any(r.get('zero_tolerance') for e in summary['cases'].values() for r in e['hosts'].values()):
+        try:  # Earlier base failures of the assertion: is the rule flaky without the change?
+            report.add_zero_history(summary, history.read()[0], str(work))
+        except Exception as error:  # The history is context; a broken file never loses the run's result.
+            print(ui.warn(f'could not read the trend history: {type(error).__name__}: {error}'), file=sys.stderr)
     (work / name).write_text(json.dumps(summary, indent=2) + '\n')
     if command:
         record_history(summary, records, work, command)
@@ -1310,6 +1315,15 @@ def command_schema(parser, args):
                                                   'cost_usd, num_turns, tool_errors, and wall_s over valid trials; '
                                                   'shift is where head values rank and p_value the Mann-Whitney '
                                                   'test, both None when an arm has no values; present with two arms',
+            'cases.<id>.hosts.<host>.zero_tolerance': '{assertion: str, head_failed_trials: [str], head_failures: '
+                                                      'int, head_valid: int, base_passes: int, base_valid: int, '
+                                                      'base_failures_elsewhere: [{host, passes, valid}], history: '
+                                                      '{failures, trials, runs}|None}; what a zero-tolerance '
+                                                      'regression rests on; present for a new zero-tolerance '
+                                                      'failure',
+            'cases.<id>.hosts.<host>.arms.<arm>.zero_failures': '{assertion: [trial folder]}: the trials that '
+                                                                'failed each zero-tolerance assertion, at most 5 '
+                                                                'each; assertions without failures are left out',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_values': '[number] for each efficiency metric over valid '
                                                                   'trials that report it',
             'cases.<id>.hosts.<host>.arms.<arm>.<metric>_median': 'number | None for each efficiency metric',
@@ -1357,7 +1371,8 @@ def command_schema(parser, args):
             'underpowered': 'bool: not significant, and the run had fewer trials than the observed change needs',
             'qualifiers': 'list of ' + ', '.join(stats.QUALIFIERS) + ': limits on what the verdict claims; '
                           'underpowered is a non-inferior that could have missed a drop over 50 points, '
-                          'setup_unused is a head arm whose skills loaded in under half its valid trials',
+                          'setup_unused is a head arm whose skills loaded in under half its valid trials, '
+                          'flaky_base is a zero-tolerance regression whose assertion also failed without the change',
             'trials_needed': 'int | None: trials per revision to detect the observed change with 80% power at '
                              'alpha, on the primary assertion or, for inconclusive, on deciding_assertion',
             'detectable_change': 'float | None: smallest change the run could detect, on the trials_needed '

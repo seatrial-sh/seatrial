@@ -220,10 +220,57 @@ def _names(found, summary):
     return list(dict.fromkeys(names))
 
 
+def _zero_sure(result):
+    """The certainty line of a zero-tolerance regression: the rule blocks the change, but one failure does
+    not prove the change caused it; with the failing trials and any failures of the rule without the change."""
+    context = result.get('zero_tolerance') or {}
+    meaning = result.get('interpretation') or {}
+    assertion = context.get('assertion') or meaning.get('deciding_assertion')
+    if not context:  # An older summary: no counts to quote.
+        return (f'Blocked by a rule, not proven: `{assertion}` must never fail, so one failure blocks the change, '
+                'but one failure does not show that the change caused it.')
+    trials = context['head_failed_trials']
+    more = context['head_failures'] - len(trials)  # The arm summary names at most report.MAX_TRIAL_IDS.
+    named = (f" (trial{'s' if len(trials) > 1 else ''} {', '.join(trials)}"
+             f"{f' and {more} more' if trials and more > 0 else ''})" if trials else '')
+    base, valid = context['base_passes'], context['base_valid']
+    high = 1 - stats.wilson(base, valid)[0]
+    text = (f"Blocked by a rule, not proven: `{assertion}` must never fail, and it failed in "
+            f"{context['head_failures']} of {context['head_valid']} head trials{named}. Base passed {base}/{valid}, "
+            f'but that does not show base never fails: a failure rate up to {high * 100:.0f}% fits {valid} trials.')
+    others = [f"{x['host']} (passed {x['passes']}/{x['valid']})" for x in context['base_failures_elsewhere']]
+    if others:
+        text += f' Without the change it also failed on {_join(others)}.'
+    history = context.get('history') or {}
+    if history.get('failures'):
+        text += (f" Earlier base trials of this case failed it {history['failures']} of {history['trials']} "
+                 'times.')
+    if 'flaky_base' in (meaning.get('qualifiers') or []):
+        text += ' So the rule looks flaky; the change may not be the cause.'
+    return text
+
+
+def _zero_step(result, case_id):
+    """The next step after a zero-tolerance regression: read the failing trials, and when the rule also
+    fails without the change, consider fixing the rule before the change."""
+    context = result.get('zero_tolerance') or {}
+    trials = context.get('head_failed_trials') or []
+    more = (context.get('head_failures') or 0) - len(trials)
+    which = (f"trial{'s' if len(trials) > 1 else ''} {', '.join(trials)}"
+             f"{f' (and {more} more)' if more > 0 else ''} of {case_id}" if trials
+             else f'the failing trials of {case_id}')
+    flaky = 'flaky_base' in ((result.get('interpretation') or {}).get('qualifiers') or [])
+    if flaky:
+        return (f'Read {which} first: if the failure has nothing to do with the change, fix the flaky rule '
+                f"(or make `{context.get('assertion')}` a `rate`) and compare again; otherwise fix the change.")
+    return f'Do not merge it as is: read {which}, fix the change, and compare again.'
+
+
 def _sure(meaning, alpha):
     evidence = meaning.get('evidence')
     if evidence == 'zero_tolerance':
-        return 'Certain: that assertion is a zero-tolerance rule, so one new failure is enough.'
+        return ('Blocked by a rule, not proven: one new failure of a zero-tolerance rule blocks the change, '
+                'but does not show that the change caused it.')
     limit = alpha / 5 if evidence == 'strong' else alpha
     word = 'Very likely real' if evidence == 'strong' else 'Likely real'
     return f'{word}: a change this large would happen by chance less than {limit * 100:.2g}% of the time.'
@@ -347,8 +394,11 @@ def _compare(summary, results, prefix, alpha):
         meaning = result.get('interpretation') or {}
         where = _where(case_id, host, summary)
         worse = meaning.get('deciding_assertion')
-        if meaning.get('evidence') == 'zero_tolerance':
-            what = f"`{worse}` failed in {where}, which it never did before"
+        zero = meaning.get('evidence') == 'zero_tolerance'
+        if zero:
+            context = result.get('zero_tolerance') or {}
+            before = f" in {context['base_valid']} base trials" if context else ' before'
+            what = f"`{worse}` failed in {where}, which it never did{before}"
         elif worse and worse != entry['primary']:  # The regression is on another assertion than the primary.
             what = (f"`{worse}` passed {_assertion_counts(summary, result, worse, 'head')} in {where}, down from "
                     f"{_assertion_counts(summary, result, worse, 'base')}")
@@ -356,7 +406,8 @@ def _compare(summary, results, prefix, alpha):
             what = f"{where} passed {_counts(result, 'head')}, down from {_counts(result, 'base')}"
         count = f" ({len(by['regressed'])} of {_plural(total, unit)} got worse)" if total > 1 else ''
         return [prefix + f'{who} made things worse: {what}{count}.' + tail,
-                _sure(meaning, alpha) + _noise(result),
+                (_zero_sure(result) if zero else _sure(meaning, alpha)) + _noise(result),
+                _zero_step(result, case_id) if zero else
                 f'Do not merge it as is: read the failing trials of {case_id}, fix the change, and compare again.'], \
             rerun(summary)
     if by['improved']:

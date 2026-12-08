@@ -151,6 +151,16 @@ def median_text(s, name, digits=None):
     return f'{value:.{digits}f}' if digits is not None else f'{value:g}'
 
 
+# Failing trials named per zero-tolerance assertion and arm.
+MAX_TRIAL_IDS = 5
+
+
+def _trial_id(record):
+    """The trial's folder name under trials/, or its index when the record has no folder."""
+    folder = record.get('trial_dir')
+    return folder.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1] if folder else f"#{record.get('trial_index')}"
+
+
 def summarize_arm(case, records):
     valid = [r for r in records if r['status'] in GRADED]
     passes = {a: sum(any(x['id'] == a and x['passed'] for x in r.get('assertions', [])) for r in valid)
@@ -163,6 +173,10 @@ def summarize_arm(case, records):
     outcome = [{x['id']: x['passed'] for x in r.get('assertions', [])} for r in valid]
     hidden = {a: n for a in case.assertions if a != case.primary
               for n in [sum(1 for o in outcome if o.get(case.primary) and not o.get(a))] if n}
+    # The trials that failed each zero-tolerance assertion, by trial folder, so a reader can open them.
+    # A trial without the assertion's result counts as a failure in assertion_passes, so it is named too.
+    zero = {a: [_trial_id(r) for r, o in zip(valid, outcome) if not o.get(a)][:MAX_TRIAL_IDS]
+            for a, kind in case.assertions.items() if kind == 'zero'}
     added = [r['lines_added'] for r in valid if 'lines_added' in r]
     costs = [r['cost_usd'] for r in records if isinstance(r.get('cost_usd'), (int, float))]
     k = min(3, len(valid))
@@ -173,7 +187,7 @@ def summarize_arm(case, records):
         measured[f'{name}_values'], measured[f'{name}_median'] = values, median(values) if values else None
     return {'trials': len(records), 'valid': len(valid), 'statuses': statuses,
             'assertion_passes': passes, 'assertion_ci': ci, 'primary_ci': ci[case.primary], 'all_pass': all_pass,
-            'hidden_failures': hidden,
+            'hidden_failures': hidden, 'zero_failures': {a: ids for a, ids in zero.items() if ids},
             'pass_at_k': {'k': k, 'value': stats.pass_at_k(len(valid), all_pass, k) if k else None},
             'pass_pow_k': {'k': k, 'value': stats.pass_pow_k(len(valid), all_pass, k) if k else None},
             'lines_added_values': added, 'lines_added_median': median(added) if added else None,
@@ -224,6 +238,116 @@ def setup_unused(summary, head, key):
     if not setup or not isinstance(loaded, dict) or not loaded.get('trials') or not arms.mounts_skills(setup):
         return False
     return loaded['loaded'] * 2 < loaded['trials']
+
+
+def zero_context(summary, case_id, host, pair, history=None):
+    """What a zero-tolerance regression rests on: the head trials that failed, and failures of the same
+    assertion without the change, in the base arm on the run's other hosts and (history, stored by
+    add_zero_history) in earlier base trials. None unless the result is a new zero-tolerance failure."""
+    entry = summary['cases'][case_id]
+    result = entry['hosts'][host]
+    new = (result.get('decision') or {}).get('new_zero_tolerance_failures') or []
+    if not new:
+        return None
+    assertion = new[0]
+    base, head = result['arms'][pair[0]], result['arms'][pair[1]]
+    elsewhere = []
+    for other, found in sorted(entry['hosts'].items()):
+        s = (found.get('arms') or {}).get(pair[0])
+        if other != host and s and assertion in s['assertion_passes'] and s['assertion_passes'][assertion] < s['valid']:
+            elsewhere.append({'host': other, 'passes': s['assertion_passes'][assertion], 'valid': s['valid']})
+    return {'assertion': assertion, 'head_failed_trials': (head.get('zero_failures') or {}).get(assertion, []),
+            'head_failures': head['valid'] - head['assertion_passes'][assertion], 'head_valid': head['valid'],
+            'base_passes': base['assertion_passes'][assertion], 'base_valid': base['valid'],
+            'base_failures_elsewhere': elsewhere, 'history': history}
+
+
+def _same_dir(a, b):
+    """True when two run directory paths name the same folder, however each was spelled."""
+    from pathlib import Path
+    if not a or not b:
+        return False
+    try:
+        return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return str(a) == str(b)
+
+
+def _count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _moment(value, stamp=False):
+    """An aware datetime from a history row date (ISO) or a run directory stamp (20261208T101500Z), or None."""
+    import datetime
+    try:
+        moment = (datetime.datetime.strptime(value, '%Y%m%dT%H%M%SZ') if stamp
+                  else datetime.datetime.fromisoformat(value))
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
+
+
+def _before(row, start):
+    """True when the row was written before the run started; every row counts when the start is unknown."""
+    if start is None:
+        return True
+    moment = _moment(row.get('date'))
+    return moment is not None and moment < start
+
+
+def add_zero_history(summary, rows, run_dir=None):
+    """Store, on each zero-tolerance regression, how often its assertion failed in earlier base arms of a
+    compare of the same case and grader, then rebuild the qualifiers. rows: history rows. A `run` row is
+    left out: it measures whatever revision was checked out, which may already hold the change. Only rows
+    written before the run started count, so a regrade of an old run never reads later runs, whose base may
+    already hold the change."""
+    pair = arms_pair(summary)
+    start = _moment(summary.get('created_at'), stamp=True)
+    changed = False
+    for case_id, entry in summary['cases'].items():
+        grader = (entry.get('identity') or {}).get('grader_sha256')
+        for host, result in entry['hosts'].items():
+            context = result.get('zero_tolerance')
+            if not context or not grader:
+                continue
+            assertion = context['assertion']
+            earlier = [r for r in rows if r.get('case_id') == case_id and r.get('grader_sha256') == grader
+                       and r.get('verdict') is None and r.get('command') != 'run' and r.get('label') != 'a/a'
+                       and not _same_dir(r.get('run_dir'), run_dir) and _before(r, start)
+                       and isinstance(r.get('assertion_passes'), dict)
+                       and _count(r.get('valid')) and _count(r['assertion_passes'].get(assertion))
+                       and r['assertion_passes'][assertion] <= r['valid']]
+            failures = sum(r['valid'] - r['assertion_passes'][assertion] for r in earlier)
+            context['history'] = {'failures': failures, 'trials': sum(r['valid'] for r in earlier),
+                                  'runs': len({r.get('run_dir') for r in earlier})} if earlier else None
+            changed = True
+    if changed and pair:
+        qualify_zero(summary)
+    return summary
+
+
+def flaky_base(result):
+    """True when a zero-tolerance regression rests on one assertion alone and that assertion also failed
+    without the change. Another new zero-tolerance failure or a significant drop is a regression of its own,
+    so the change stays the likely cause."""
+    context, decision = result.get('zero_tolerance'), result.get('decision') or {}
+    if not context or decision.get('significantly_worse') or len(decision.get('new_zero_tolerance_failures') or []) > 1:
+        return False
+    return bool(context['base_failures_elsewhere'] or (context.get('history') or {}).get('failures'))
+
+
+def qualify_zero(summary):
+    """Add or remove flaky_base from the qualifiers of each zero-tolerance regression, from its context."""
+    for entry in summary['cases'].values():
+        for result in entry['hosts'].values():
+            context, meaning = result.get('zero_tolerance'), result.get('interpretation')
+            if not context or not meaning:
+                continue
+            qualifiers = [q for q in meaning.get('qualifiers') or [] if q != 'flaky_base']
+            if flaky_base(result):
+                qualifiers.append('flaky_base')
+            meaning['qualifiers'] = qualifiers
 
 
 def correct(summary, method):
@@ -284,6 +408,12 @@ def correct(summary, method):
                                                    alpha=alpha, test_alpha=test_alpha, rerun_alpha=rerun_alpha)
         if setup_unused(summary, result['arms'][pair[1]], pair[1]):
             result['interpretation']['qualifiers'].append('setup_unused')
+        context = zero_context(summary, case_id, host, pair, (result.get('zero_tolerance') or {}).get('history'))
+        result.pop('zero_tolerance', None)
+        if context:
+            result['zero_tolerance'] = context
+            if flaky_base(result):
+                result['interpretation']['qualifiers'].append('flaky_base')
         if result['decision']['cost']:
             cost = result['efficiency']['cost_usd']
             result['interpretation']['explanation'] += (
